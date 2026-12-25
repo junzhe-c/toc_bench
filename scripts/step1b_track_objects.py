@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-TOC-Bench Step 1b: Object Tracking with VLM-Guided Prompts + SAM 3.1
+TOC-Bench Step 1b: Object Tracking with VLM-Guided Prompts + SAM 3
 =====================================================================
 Two-phase pipeline:
   Phase 1: Qwen3-VL-8B scans sampled frames → per-video object noun phrases
            Then VLM is unloaded to free GPU memory.
-  Phase 2: SAM 3.1 uses those phrases as text prompts → track objects.
+  Phase 2: SAM 3 uses those phrases as text prompts → track objects.
 
 Usage:
     python step1b_track_objects.py [--video-id <id>] [--max-videos 10] [--device cuda:0]
@@ -13,8 +13,7 @@ Usage:
     python step1b_track_objects.py --no-vlm      # load the saved VLM prompt cache
 
 Requirements:
-    pip install transformers qwen-vl-utils   # for Qwen3-VL
-    pip install sam3                          # for SAM 3.1
+    Install requirements.txt and authorize access to the SAM 3 checkpoint.
     GPU with >=24GB VRAM recommended
 """
 
@@ -127,11 +126,13 @@ def load_video_frames(video_path: str, target_fps: float = 6.0,
 # ============================================================
 
 class VLMPromptGenerator:
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, *, mock=False):
         self.config = config
         self.model = None
         self.processor = None
-        self.use_mock = False
+        self.use_mock = mock
+        if mock:
+            return
 
         try:
             self._load_model()
@@ -284,24 +285,43 @@ class VLMPromptGenerator:
 
 
 # ============================================================
-# SAM 3.1 Tracker
+# SAM 3 Tracker
 # ============================================================
 
+def _sam3_builder():
+    try:
+        from sam3.model_builder import build_sam3_video_predictor
+    except ImportError as exc:
+        raise ImportError(
+            "Step 1b requires SAM 3 and its dependencies. "
+            "Install requirements.txt in the active environment. "
+            f"Original import error: {exc}"
+        ) from exc
+    return build_sam3_video_predictor
+
+
 class SAM3Tracker:
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, *, mock=False):
         self.config = config
         self.model = None
-        self.use_mock = False
-        try:
+        self.use_mock = mock
+        if not mock:
             self._load_model()
-        except ImportError:
-            print("  [WARN] SAM 3.1 not installed. Using mock tracker.")
-            self.use_mock = True
 
     def _load_model(self):
-        from sam3.model_builder import build_sam3_video_predictor
-        self.model = build_sam3_video_predictor()
-        print(f"  [OK] SAM 3.1 loaded")
+        build_predictor = _sam3_builder()
+        # The sam3 0.1.4 wheel omits the CLIP vocabulary. OpenCLIP ships
+        # the identical file. Source installations can use their own default.
+        from importlib.util import find_spec
+
+        clip = find_spec("open_clip")
+        kwargs = {}
+        if clip is not None and clip.origin:
+            vocab = Path(clip.origin).with_name("bpe_simple_vocab_16e6.txt.gz")
+            if vocab.is_file():
+                kwargs["bpe_path"] = str(vocab)
+        self.model = build_predictor(**kwargs)
+        print("  [OK] SAM 3 loaded")
 
     def track_video(self, frames, timestamps, text_prompts, metadata):
         if self.use_mock:
@@ -403,6 +423,8 @@ class SAM3Tracker:
                         if sum(track["visible"]) / max(1, n_frames) > 0.1:
                             all_tracks.append(track)
 
+                except ImportError:
+                    raise
                 except Exception as e:
                     print(f"      [WARN] Prompt '{prompt_text}' failed: {e}")
                     continue
@@ -460,7 +482,7 @@ class SAM3Tracker:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="TOC-Bench Step 1b: VLM-guided SAM 3.1 object tracking"
+        description="TOC-Bench Step 1b: VLM-guided SAM 3 object tracking"
     )
     parser.add_argument("--video-id", type=str, default=None)
     parser.add_argument("--source", type=str, default=None)
@@ -472,7 +494,7 @@ def main():
     parser.add_argument("--device", type=str, default="cuda:0")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--mock", action="store_true",
-                        help="Mock mode: no GPU needed")
+                        help="Use synthetic tracks and skip model loading for testing only")
     parser.add_argument("--no-vlm", action="store_true",
                         help="Skip VLM execution. When used with --vlm-prompts-cache, "
                              "loads prompts from cache; otherwise falls back to "
@@ -486,7 +508,7 @@ def main():
     args = parser.parse_args()
 
     print("=" * 60)
-    print("  TOC-Bench Step 1b: VLM-Guided SAM 3.1 Tracking")
+    print("  TOC-Bench Step 1b: VLM-Guided SAM 3 Tracking")
     print("=" * 60)
 
     registry_path = ROOT / "video_registry.json"
@@ -532,6 +554,11 @@ def main():
     if not to_process:
         print("  Nothing to do!")
         return
+
+    # Fail before generating prompts, but wait until the VLM is unloaded
+    # before allocating GPU memory for the tracker.
+    if not args.mock:
+        _sam3_builder()
 
     vlm_config = VLM_CONFIG.copy()
     sam_config = SAM3_CONFIG.copy()
@@ -584,11 +611,7 @@ def main():
             print("  Nothing to do after cache-key filtering!")
             return
     else:
-        if args.mock:
-            vlm = VLMPromptGenerator(vlm_config)
-            vlm.use_mock = True
-        else:
-            vlm = VLMPromptGenerator(vlm_config)
+        vlm = VLMPromptGenerator(vlm_config, mock=args.mock)
 
         for i, entry in enumerate(to_process):
             vid = entry["video_id"]
@@ -620,11 +643,7 @@ def main():
     print(f"  Phase 2: SAM3 Object Tracking ({len(to_process)} videos)")
     print(f"{'='*60}")
 
-    if args.mock:
-        tracker = SAM3Tracker(sam_config)
-        tracker.use_mock = True
-    else:
-        tracker = SAM3Tracker(sam_config)
+    tracker = SAM3Tracker(sam_config, mock=args.mock)
 
     success, failed = 0, 0
     for i, entry in enumerate(to_process):
@@ -652,6 +671,8 @@ def main():
 
         try:
             tracks = tracker.track_video(frames, timestamps, text_prompts, metadata)
+        except ImportError:
+            raise
         except Exception as e:
             print(f"    [ERROR] Track: {e}")
             failed += 1

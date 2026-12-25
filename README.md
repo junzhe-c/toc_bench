@@ -35,7 +35,7 @@ Auxiliary scripts under `scripts/` (e.g., diagnostics, duplicate-label repair, r
 
 ### 2.1 Python
 
-Create an isolated environment (recommended):
+Use an isolated Python 3.12 environment on Linux with a CUDA-capable GPU for model inference.
 
 ```bash
 cd <PROJECT_ROOT>
@@ -44,11 +44,12 @@ source <VENV_DIR>/bin/activate   # or equivalent on your OS
 pip install -r requirements.txt
 ```
 
-**Construction stages** may require additional packages depending on which steps you run (e.g., vision-language APIs, segmenters, trackers). Consult the docstring at the top of each `scripts/step*.py` for that step’s dependencies.
+**Tracking.** Request access to the [SAM 3 checkpoint](https://huggingface.co/facebook/sam3) and authenticate with `hf auth login` before running Step 1b. If SAM 3 fails to import, the command exits with an error. Use `--mock` only for tests in a separate `TOC_BENCH_ROOT` directory. This flag skips model loading and generates synthetic tracks.
 
 **Evaluation** typically needs:
 
 - `torch`, `transformers`, `accelerate`, `Pillow`, and (for API models) `openai` / vendor SDKs as applicable.
+- The optional Video-ChatGPT adapter imports the [original source tree](https://github.com/mbzuai-oryx/Video-ChatGPT). Set `VIDEO_CHATGPT_REPO` to its checkout directory and `VIDEO_CHATGPT_BASE_MODEL` to the base model path. FlashAttention is optional for LLaVA-Video.
 - For **local OpenAI-compatible servers** (e.g., vLLM), install the server stack separately; `eval_runner.py` only issues HTTP requests to `<BASE_URL>`.
 
 ### 2.2 Global data root
