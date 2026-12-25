@@ -10454,7 +10454,8 @@
       "correct_order": [
         "A",
         "B",
-        "C"
+        "C",
+        "D"
       ],
       "metadata": {
         "dim": "event_ordering",
@@ -11022,6 +11023,7 @@
         }
       ],
       "correct_order": [
+        "D",
         "C",
         "A",
         "B"
