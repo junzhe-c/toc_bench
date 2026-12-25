@@ -2,15 +2,14 @@
 """
 TOC-Bench Step 1b Post-processing: SAM3 Track Repair + Confidence
 =================================================================
-Implements 方案 C (user decision): SAM3 text-prompt tracking has known
+SAM3 text-prompt tracking can produce
 instance-stability issues — ID splits (same object assigned 2 IDs across
 time), ID swaps (different objects sharing an ID), and spurious fragments.
 This module runs AFTER step1b and AUGMENTS tracks.json with:
 
   1. Fragment cleanup      — drop obj_ids visible for too few frames
-  2. ID-split repair       — merge same-label fragments that are clearly
-                             the same physical object (non-overlapping in
-                             time, spatially continuous)
+  2. ID-split repair       — merge same-label fragments with disjoint time
+                             spans and nearby spatial endpoints
   3. ID-swap detection     — flag obj_ids with sudden position jumps that
                              aren't explained by occlusion (DOES NOT split
                              the track; just lowers confidence)

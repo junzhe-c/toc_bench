@@ -6,17 +6,11 @@ Reads reasoning_units/<vid>.json and materializes them into QA skeletons
 (one skeleton = one fully-specified question with options, correct answer,
 and all metadata needed by step3c surface realization).
 
-KEY FEATURES v2:
-  - Per-dim dispatch to 5 format handlers (mcq_4, sp, ordering, numerical)
-  - Per-dim distractor rules (no more EVENT_CONFUSIONS global table)
-  - Hallucination injection for 4 MCQ dims (temporal_location,
-    duration_category, relative_spatial_change, conditional_state):
-      * 2.5% variant A (hallucinated subject)
-      * 2.5% variant B (hallucinated event)
-      * 10% "none-of-above"-style distractors injected into normal options
-    User decisions Q1-Q4 already encoded in this module.
-  - Answer-bias balancing via down-sampling
-  - Per-video skeleton cap (from config.SKELETON_CONFIG)
+Candidate generation covers four task formats. The ordering task has two
+encodings, one for each supported sequence length. For eligible four-choice
+questions, the generator can change the subject, change the event premise
+or replace a distractor. The probabilities below apply before balancing,
+per-video selection, temporal filtering and human verification.
 
 Input:
     QA_DIR/reasoning_units/<video_id>.json
@@ -70,7 +64,7 @@ VARIANT_B_ELIGIBLE_DIMS = {
     "temporal_location", "duration_category", "conditional_state",
 }
 
-# Probabilities per user decision:
+# Candidate sampling probabilities:
 #   - hallu_question_rate = 0.05 (hallucinated question)
 #   - hallu_distractor_rate = 0.10 (one distractor replaced by "none-of-above"-style)
 HALLU_QUESTION_RATE = 0.05
@@ -136,7 +130,7 @@ def generate_hallucinated_subject(real_subject, video_existing_labels,
     """Produce a fake subject that PLAUSIBLY sounds like something that
     could be in the video but isn't actually there.
 
-    Strategy (per user decision Q4, 80% / 20% mix):
+    Initial sampling strategy, with a fallback when the first choice fails:
       - 80% same-base-noun synthesis: "red cup" → "blue cup", "green cup"
       - 20% cross-category: sample from global_label_pool
 
@@ -398,7 +392,7 @@ def build_relative_spatial_change_skeleton(unit, rng,
         "distractor_type_tag": "direction_swap",
     })
 
-    # Hallucination: only variant A (per user decision Q2)
+    # Relative spatial change allows subject variants only.
     _maybe_inject_hallucination(
         sk, unit, rng, video_existing_labels, hallu_resources,
         event_verb_for_b=None,  # variant B disabled for this dim
@@ -550,11 +544,12 @@ def build_event_ordering_skeleton(unit, rng, **kwargs):
 def build_reappear_identity_skeleton(unit, rng, **kwargs):
     """T2.3 reappear_identity → SP ('same one' vs 'a different one').
 
-    All answers are "same one" per Option α (user decision).
+    The track supplies a provisional same-instance answer. Randomization
+    changes its A/B position. Final labels come from the verified items.
     """
     subject_label = unit["subject"]["label"]
     object_class = unit.get("object_class", "object")
-    # correct_answer always "the same one" per Option α
+    # The candidate uses the track ID as the proposed correspondence.
     correct_stmt = (f"the {object_class} that comes back is the same one "
                     f"as before")
     wrong_stmt = (f"the {object_class} that comes back is a different one")

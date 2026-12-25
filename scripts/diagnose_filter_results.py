@@ -2,21 +2,13 @@
 """
 TOC-Bench Filter Diagnostic
 ============================
-Reads all step4 layer results + step3c output and produces a single
-report that answers:
-
-  1. Where did each dim die? Which layer contributed how many fails?
-  2. Did the tier distribution collapse in step3b, step3c, or step4?
-  3. For dims with suspicious survival (very low or very high), what does
-     Qwen actually predict?
-  4. For numerical: distribution of Qwen's predictions by layer, broken
-     down by correct_answer, so we can tell if e.g. all "5 or more" items
-     are being killed by text-only prior.
-  5. Per-dim breakdown of layer-by-layer pass rates (like a funnel).
+Inspect candidate labels, model predictions and pass rates by dimension,
+tier and probe. The report reads Step 3c candidates and Step 4 probe logs.
+Some printed headings quote a historical run. Use the counts calculated
+from the supplied files and check which probes were enabled for each task.
 
 Usage:
     python scripts/diagnose_filter_results.py
-    python scripts/diagnose_filter_results.py --verbose  # per-item prints
 """
 
 import argparse
@@ -289,7 +281,7 @@ def section_numerical_prediction_diagnosis(layer_items, items_3c):
 
 
 def section_reappear_identity_diagnosis(layer_items, items_3c):
-    """Why did reappear_identity go 0/37?"""
+    """Inspect ReID candidates and their recorded probe outcomes."""
     print("\n" + "=" * 72)
     print("  SECTION 4: reappear_identity diagnosis (0/37 survival)")
     print("=" * 72)
@@ -302,7 +294,7 @@ def section_reappear_identity_diagnosis(layer_items, items_3c):
 
     print(f"  Found {len(rid_ids)} reappear_identity items.\n")
 
-    # correct_answer distribution (should all be "same one"-style under Option α)
+    # Count A/B positions after shuffling the candidate statements.
     ans_dist = Counter()
     for qid in rid_ids:
         ans_dist[items_3c[qid].get("correct_answer", "?")] += 1
@@ -327,7 +319,7 @@ def section_reappear_identity_diagnosis(layer_items, items_3c):
     print(f"  Layer3 (shuffled) failures:   {l3_fail}/{len(rid_ids)} "
           f"({100*l3_fail/max(1,len(rid_ids)):.1f}%)")
 
-    # Layer1 Qwen predictions (since this is the main culprit under Option α)
+    # Examine any recorded text-only predictions for this dimension.
     l1_preds = Counter()
     for qid in rid_ids:
         it = layer1.get(qid)
@@ -338,7 +330,7 @@ def section_reappear_identity_diagnosis(layer_items, items_3c):
 
 
 def section_relative_spatial_change_diagnosis(layer_items, items_3c):
-    """Why is relative_spatial_change at 10.6%?"""
+    """Summarize relative spatial change candidates by probe."""
     print("\n" + "=" * 72)
     print("  SECTION 5: relative_spatial_change diagnosis (10.6% survival)")
     print("=" * 72)

@@ -2,9 +2,9 @@
 """
 TOC-Bench Step 3c (v2): Dim-Aware Surface Realization
 ======================================================
-Takes skeletons produced by step3b (v2 schema, 11 dims / 5 formats) and
-rewrites them into natural, varied English using an LLM — WITHOUT changing
-semantics.
+Rewrite the wording of Step 3b candidates and preserve their structured
+answer fields. The four task formats use five JSON format labels because
+three- and four-event ordering are encoded separately.
 
 Key v2 contracts (enforced here, not by prompt alone):
   - Bucket labels and polarity tokens listed in config.DO_NOT_PARAPHRASE

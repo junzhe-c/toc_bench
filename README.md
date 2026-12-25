@@ -1,8 +1,17 @@
 # TOC-Bench: Benchmark Construction & Evaluation
 
-This repository contains (i) a **multi-stage pipeline** for curating video-centric question–answer items from heterogeneous sources, and (ii) a **standardized evaluation harness** for scoring model predictions under a fixed prompting protocol.
+This repository distributes the TOC-Bench questions, evaluation tools and construction scripts. Development and experiments also take place outside this repository. Commits track updates to the public files, and a single update can include work from multiple experiments.
 
-All concrete filesystem locations below are written as **placeholders**; substitute them with your own deployment paths and secrets.
+**Evaluating a model?** Use [`answer_final.json`](answer_final.json) directly with the [evaluation tools](#6-evaluation). The file contains 2,323 reviewed questions over 1,951 videos. Record the Git commit with your predictions so that the questions, answer keys and scoring code can be matched later.
+
+**Ordering correction.** [Commit d2fdb41](https://github.com/junzhe-c/toc_bench/commit/d2fdb41bd7a8c787b2f6ce8b3ea2bb27d9a03458) restored the missing event D in two four-event references. The questions and event labels are unchanged. Existing predictions for these questions can be rescored.
+
+| Question ID | Previous reference | Corrected reference |
+| --- | --- | --- |
+| `7d73a701e7a6` | A, B, C | A, B, C, D |
+| `e258822dd00a` | C, A, B | D, C, A, B |
+
+The field `repair_summary.a3_kept_invalid_qa_ids` records what the earlier export retained for review. The scorer reads each item's `correct_order`. All 105 ordering keys now contain a complete permutation.
 
 ---
 
@@ -10,12 +19,13 @@ All concrete filesystem locations below are written as **placeholders**; substit
 
 | Path (relative to `<PROJECT_ROOT>`) | Role |
 |--------------------------------------|------|
-| `configs/config.py` | Single source of truth: directory layout, data-source metadata, VLM / SAM / event / filter / QA-dimension / format definitions, and sampling-related constants. |
+| `answer_final.json` | Released questions, answer keys and metadata for evaluation. |
+| `configs/config.py` | Paths, data sources, tracking settings, dimensions, format definitions and filter exemptions. Individual stages also define their own defaults. |
 | `scripts/` | Executable stages of the benchmark construction pipeline (numbered steps and utilities). |
 | `eval_runner.py` | Runs models on a released benchmark JSON and writes **JSONL** predictions (resumable). |
 | `answer_extractor.py` | Deterministic post-processing: maps free-form model text to structured answers per format. |
 | `compute_metrics.py` | Aggregates accuracy, tier-weighted metrics, hallucination-related breakdowns, and **invalid extraction rate**. |
-| `data_repair.py` | Small, auditable fixes applied to an exported clean benchmark before scoring (produces a versioned JSON used by `eval_runner.py`). |
+| `data_repair.py` | Label normalization, option balancing and ordering checks for a new export. |
 
 Auxiliary scripts under `scripts/` (e.g., diagnostics, duplicate-label repair, referring-expression helpers) support QA quality control and analysis; they are optional for the main linear pipeline.
 
@@ -84,7 +94,7 @@ Closed-weight or hosted models expect credentials via **environment variables** 
 5. **`EVENT_CONFIG` / `EVENT_STATS_CONFIG`** — event taxonomy and statistics feeding downstream QA preconditions.
 6. **`FILTER_CONFIG`** — minimum structural richness for a clip to proceed.
 7. **`DIMENSIONS` / `FORMATS` / bucket definitions** — 11 candidate dimension builders and four conceptual task formats. The released benchmark retains 10 diagnostic dimensions; `occluder_identity` is construction-only. Event ordering is one task format with separate three- and four-event serialization labels in the released JSON.
-8. **Filtering, skeleton caps, surface-realization locks** — additional dicts (see file body) consumed by Steps 3–5.
+8. **Filtering and wording constraints** — probe exemptions and protected wording for candidate generation.
 
 Tuning the benchmark **without** editing step logic is usually done by editing this file and re-running the affected downstream stages.
 
@@ -115,7 +125,7 @@ The pipeline is **modular**: later steps assume earlier artifacts exist under th
 
 ### Step 2 — Phenomenon-balanced selection (`step2_select_videos.py`)
 
-- Greedy subset selection toward coverage targets (phenomenon / duration / density / source balance).
+- Greedy selection balances event coverage, duration, density and source. Set the requested number of videos with `--total`.
 
 ### Step 3a — Reasoning units (`step3a_extract_units.py`)
 
@@ -123,7 +133,7 @@ The pipeline is **modular**: later steps assume earlier artifacts exist under th
 
 ### Step 3b — Skeletons + controlled distractors (`step3b_build_skeletons.py`)
 
-- Materializes units into fully specified items (options, correct labels, hallucination variants per design rules).
+- Builds questions, proposed answers, distractors and premise variants. For a new build, supply `SKELETON_CONFIG` in `configs/config.py` with the required `max_skeletons_per_video` and any `answer_bias_exempt_dims`. These build settings are absent from the public configuration and are unnecessary for evaluation.
 
 ### Step 3c — Surface realization (`step3c_surface_realize.py`)
 
@@ -131,15 +141,15 @@ The pipeline is **modular**: later steps assume earlier artifacts exist under th
 
 ### Step 4 — Temporal necessity filter (`step4_temporal_filter.py`)
 
-- Three **orthogonal** probe layers (text-only, single-frame, temporal-shuffle) using a configured VLM; intersection defines high-confidence items.
+- Run text-only, single-frame and ordered-versus-shuffled probes separately before combining the results. Count skips the text-only probe. Reappearance identity goes directly to video review. The single-frame probe shows one frame per model call and can stop early.
 
 ### Step 4b — Stratified sampling (`step4b_sample_for_verification.py`)
 
-- Splits filtered pool into **verified**, **large-scale**, and **quality-estimation** subsets with documented seeds and caps.
+- Selects candidates for review under per-dimension caps. The file named `toc_bench_verified.json` is the annotation queue. The remaining pool and a subsample of it are saved separately. Use `--dim-targets-json` to change the caps. The `--verified-target` flag only checks their sum.
 
-### Step 5a — Export release bundle (`step5a_export_for_humans.py`)
+### Step 5a — Export for human verification (`step5a_export_for_humans.py`)
 
-- Produces a **clean benchmark JSON**, annotator spreadsheets, and a helper script to consolidate media for distribution.
+- Produces a pre-review JSON, an annotation workbook and a media consolidation script. Use `--input` to select the Step 4b sample. The default input is the entire combined pool.
 
 **Representative invocation pattern** (adapt paths and flags per step docstrings):
 
@@ -153,27 +163,27 @@ python scripts/step2_select_videos.py
 python scripts/step3a_extract_units.py
 python scripts/step3b_build_skeletons.py
 python scripts/step3c_surface_realize.py --model <REALIZER_MODEL_ID>
-python scripts/step4_temporal_filter.py
+python scripts/step4_temporal_filter.py --layer text_only
+python scripts/step4_temporal_filter.py --layer single_frame
+python scripts/step4_temporal_filter.py --layer shuffled
+python scripts/step4_temporal_filter.py --combine
 python scripts/step4b_sample_for_verification.py
-python scripts/step5a_export_for_humans.py
+python scripts/step5a_export_for_humans.py --input "$TOC_BENCH_ROOT/qa/human_verification_natural/toc_bench_verified.json"
 ```
 
 Intermediate JSON locations follow the directory constants in `configs/config.py` (e.g., `<BENCH_DATA_ROOT>/qa/...`).
 
 ---
 
-## 5. Post-export repair & frozen benchmark JSON
+## 5. Preparing a new export
 
-After `step5a_export_for_humans.py` (or any equivalent export), run **`data_repair.py`** to apply **versioned, logged** fixes (e.g., label hygiene, answer-pair balance) and emit the JSON consumed by evaluation:
+For a new dataset, reconcile the review decisions with the candidate records and check the answers against the videos. Then run the repair utility on a copy of the reviewed export.
 
 ```bash
-python data_repair.py \
-  --in <EXPORTED_CLEAN_JSON> \
-  --out <REPAIRED_BENCHMARK_JSON> \
-  --seed <INT_SEED>
+python data_repair.py --in reviewed.json --out repaired.json --seed 42
 ```
 
-The evaluation harness docstring refers to this repaired file as the canonical `--bench` input.
+The utility normalizes labels, balances positions and checks ordering keys. Inspect any exceptions in its repair summary. It cannot reconstruct missing events from a video. Skip this stage when evaluating the published `answer_final.json`.
 
 ---
 
@@ -181,7 +191,7 @@ The evaluation harness docstring refers to this repaired file as the canonical `
 
 ### 6.1 Inputs
 
-- **`<REPAIRED_BENCHMARK_JSON>`** — items with `qa_id`, `format`, `correct_answer` / `correct_order`, `video_id`, and metadata.
+- **`answer_final.json`** — items with `qa_id`, `format`, `correct_answer` / `correct_order`, `video_id`, and metadata.
 - **`<VIDEO_ROOT>`** — directory tree or symlink layout resolvable to actual media files. **Released benchmark videos** are distributed on Hugging Face: [anonymous-video-benchmark/toc_bench](https://huggingface.co/datasets/anonymous-video-benchmark/toc_bench) (see §2.3).
 - **Optional `<VIDEO_REGISTRY_JSON>`** — maps `video_id` to absolute paths (recommended for frame-folder sources).
 
@@ -194,12 +204,19 @@ Each model is keyed in `MODEL_REGISTRY` inside `eval_runner.py`. Kinds include:
 - **Transformers local** fallbacks for selected architectures,
 - **Logic baselines** (no GPU).
 
-Example (placeholders):
+A local baseline can exercise the scoring pipeline without a video download.
+
+```bash
+python eval_runner.py --model random --bench answer_final.json --out preds_random.jsonl
+python compute_metrics.py --bench answer_final.json --preds preds_random.jsonl
+```
+
+For a video model, replace the placeholders below and omit `--video-registry` if unneeded.
 
 ```bash
 # Local server must already be listening at <BASE_URL> if using an openai_video model.
 python eval_runner.py \
-  --bench <REPAIRED_BENCHMARK_JSON> \
+  --bench answer_final.json \
   --videos-root <VIDEO_ROOT> \
   --video-registry <VIDEO_REGISTRY_JSON> \
   --model <MODEL_KEY> \
@@ -208,7 +225,7 @@ python eval_runner.py \
   --out <PREDICTIONS_JSONL>
 ```
 
-**Resuming:** existing `qa_id` lines in `<PREDICTIONS_JSONL>` are skipped on restart.
+**Resuming.** The runner skips existing question IDs. Start a fresh output file when changing the model, questions, prompts or frame budget.
 
 **Frame count:** defaults per model can be overridden with `--frames` (used for ablations such as single-frame baselines).
 
@@ -216,12 +233,14 @@ python eval_runner.py \
 
 ```bash
 python compute_metrics.py \
-  --bench <REPAIRED_BENCHMARK_JSON> \
+  --bench answer_final.json \
   --preds <PREDICTIONS_JSONL> [<MORE_JSONL> ...] \
   --save-summary <OPTIONAL_SUMMARY_JSON>
 ```
 
-Metrics include overall accuracy, macro-by-dimension, tier-weighted accuracy, hallucination-bucket accuracies, and **invalid extraction rate** (`extracted_answer is None` among scored items).
+For a full evaluation, check that `n_scored` equals `n_total`. Missing JSONL records are counted separately and excluded from the denominator. A record with an unparseable answer counts as incorrect. Ordering requires a complete, exact permutation.
+
+Hallucination diagnostic accuracy (HDA) measures answer accuracy across the 208 subject variants (`variant_a`) and 285 event variants (`variant_b`). The verified answer can be a description or a denial. Distractor-only items are excluded from HDA. The report also includes macro-by-dimension accuracy, a separate tier-weighted summary and the invalid extraction rate.
 
 ---
 
@@ -230,4 +249,4 @@ Metrics include overall accuracy, macro-by-dimension, tier-weighted accuracy, ha
 1. Fix `TOC_BENCH_ROOT`, `HF_HOME`, API key env vars, and CUDA device indices for your machine.
 2. Pin **package versions** (transformers / vLLM / segmenter) when reporting numbers; several model-specific loaders are sensitive to minor version skew.
 3. Record **seeds** passed to stochastic stages (`step4b_sample_for_verification.py`, `data_repair.py`, and any LLM-based realization).
-4. Archive **exact** `<REPAIRED_BENCHMARK_JSON>` and model prediction JSONLs alongside submitted results.
+4. Archive the exact benchmark JSON, its commit or checksum, and the prediction files used to compute each result.

@@ -10,7 +10,7 @@ Two-phase pipeline:
 Usage:
     python step1b_track_objects.py [--video-id <id>] [--max-videos 10] [--device cuda:0]
     python step1b_track_objects.py --mock        # test without GPU
-    python step1b_track_objects.py --no-vlm      # skip VLM, use fallback prompts
+    python step1b_track_objects.py --no-vlm      # load the saved VLM prompt cache
 
 Requirements:
     pip install transformers qwen-vl-utils   # for Qwen3-VL

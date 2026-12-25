@@ -1,22 +1,11 @@
 #!/usr/bin/env python3
 """
-TOC-Bench Step 3a v2: Reasoning Unit Extraction for 11-Dim System
+TOC-Bench Step 3a: Reasoning units for candidate questions
 ==================================================================
-Per-video, reads v2-augmented events.json and produces reasoning units:
-each unit corresponds to ONE candidate QA (one dim, one subject, one
-concrete anchor fact). step3b later converts units to skeletons.
-
-KEY DIFFERENCES FROM v1:
-  - 11 dims (was 16), each with its own builder function
-  - Hard preconditions enforced here (not delegated to step3b)
-  - ref_expr modifier conflicts filtered at this layer
-  - C-critical dims check instance_confidence >= 0.7
-  - Multi-event uniqueness handled via "first/last" prefix (T1.1)
-    or skip (T1.2 / SP.2 / others)
-
-OUTPUT UNITS: each unit is self-contained and carries everything step3b
-needs to build a skeleton without re-querying event_data. Units do NOT
-yet have distractors — step3b's job.
+Each unit links a candidate question to a subject and an observation or
+event in one video. The 11 dimension builders apply task-specific checks
+on referring expressions, event multiplicity and track confidence. Step 3b
+selects candidates and adds response options where the format requires them.
 
 Input:
     EVENTS_DIR/<video_id>.json   (v2-augmented from step1c)
@@ -100,7 +89,11 @@ def event_phrase(etype, form="verb_present"):
 # ============================================================================
 
 def event_center_frame(event):
-    """Get the canonical frame for an event (point or ranged)."""
+    """Use the recorded frame for a point event or the floor midpoint of a range.
+
+    Time, event ordering, cross-object ordering and conditional-state
+    anchors use this convention when constructing candidates.
+    """
     if "frame" in event:
         return event["frame"]
     if "start_frame" in event and "end_frame" in event:
@@ -522,7 +515,7 @@ def build_event_count_units(video_id, event_data):
                 continue
             if cnt < 2:
                 continue
-            # Bucket: 2 / 3 / 4 / 5 or more (user decision Q3 in config_v2)
+            # Group counts of five and above into the final category.
             if cnt == 2:
                 answer = "2"
             elif cnt == 3:
@@ -621,9 +614,8 @@ def build_event_ordering_units(video_id, event_data, fps):
 def build_reappear_identity_units(video_id, event_data):
     """T2.3 reappear_identity: is the reappeared X the same one or different?
 
-    Uses the reappear_identity_candidates precomputed in step1c.
-    User decision Q2 (templates): Option α only — all answers will be
-    'the same one' (since tracker says same obj_id). Label bias accepted.
+    A shared track ID supplies a provisional same-instance answer.
+    The released key records the identity judgment after verification.
     """
     units = []
     candidates = event_data.get("reappear_identity_candidates", [])
@@ -647,7 +639,7 @@ def build_reappear_identity_units(video_id, event_data):
                 "sibling_obj_id": cand["sibling_obj_id"],
                 "sibling_label": cand["sibling_label"],
                 "reappear_event_id": cand["reappear_event_id"],
-                "correct_answer": "the same one",  # Option α
+                "correct_answer": "the same one",  # provisional track-based label
                 "occlusion_duration_sec": cand["occlusion_duration_sec"],
                 "sibling_covisibility": cand["sibling_covisibility"],
                 # base noun is shared — included for step3b option text

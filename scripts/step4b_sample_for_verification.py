@@ -2,31 +2,20 @@
 """
 TOC-Bench Step 4b: Sample for Human Verification
 ==================================================
-Splits the combined filter output (_combined.json) into three tiered files:
+Draw a sample of questions for human review from the combined filter output.
+The three files contain candidates at different stages of selection:
 
-  1. toc_bench_verified.json    — target ~5000 items for human annotation,
-                                   stratified by dim with per-dim caps and
-                                   small dims retained fully
-  2. toc_bench_large.json       — the complement (unverified items, kept
-                                   for scale studies and reported as
-                                   TOC-Bench-Large in the paper)
-  3. toc_bench_quality_sample.json  — stratified subsample of Large used
-                                       to estimate the noise level of the
-                                       unverified subset after verification
-                                       is complete
+  toc_bench_verified.json        Questions selected for review.
+  toc_bench_large.json           Remaining questions in the filtered pool.
+  toc_bench_quality_sample.json  A subsample of the remaining questions.
 
-  4. _sampling_summary.json     — full provenance: targets, realized counts,
-                                   per-dim ratios, seed
-
-Video-level constraint:
-  Sampling is at the qa-item level, not the video level. This means
-  Verified and Large may share videos (different QA items on the same
-  video). That's fine — Verified is the evaluation set; Large is the
-  scale set; the same underlying videos can serve both.
+The sampling summary records the seed, targets and realized counts.
+Different questions from a single video can appear in both primary pools.
+The released, reviewed questions are distributed in answer_final.json.
 
 Usage:
     python step4b_sample_for_verification.py
-    python step4b_sample_for_verification.py --seed 42 --verified-target 5000
+    python step4b_sample_for_verification.py --seed 42
     python step4b_sample_for_verification.py --quality-sample-size 500
     python step4b_sample_for_verification.py --dim-targets-json caps.json
 """
@@ -48,29 +37,22 @@ OUT_DIR = QA_DIR / "human_verification_natural"
 # ============================================================
 # Default per-dim targets for Verified subset
 # ============================================================
-# Rationale:
-#   - Small dims (≤ ~300 items) kept entirely — already rare, can't
-#     afford to lose statistical power.
-#   - Large dims downsampled, but each dim gets at least ~300 items for
-#     meaningful per-dim ablation.
-#   - Total target: ~5000 items (tracks NeurIPS D&B benchmark scale:
-#     TVBench=2654, Video-MME=2700, MVBench=4000).
-#
-# Adjust via --dim-targets-json if needed.
-
+# A dimension contributes at most its available pool and its requested cap.
+# Override individual caps with --dim-targets-json. The --verified-target
+# value is a consistency check on the sum, not a global sampling limit.
 DEFAULT_DIM_TARGETS = {
-    "reappear_identity":      37,    # keep all (small + under review)
-    "event_ordering":         175,   # keep all (tier2, C-critical, small)
-    "cross_object_order":     298,   # keep all (tier3, C-critical, small)
-    "reappear_or_disappear":  243,   # keep all (tier2 SP, small)
-    "event_existence":        360,   # downsample from 438
-    "relative_spatial_change": 440,  # downsample from 870 (low-survival dim)
-    "event_count":            500,   # downsample from 969 (tier2 C-critical)
-    "conditional_state":      700,   # downsample from 1941 (tier3 C-critical)
-    "duration_category":      800,   # downsample from 4463 (tier1)
-    "temporal_location":     1447,   # downsample from 8466 (largest dim)
+    "reappear_identity":      37,
+    "event_ordering":         175,
+    "cross_object_order":     298,
+    "reappear_or_disappear":  243,
+    "event_existence":        360,
+    "relative_spatial_change": 440,
+    "event_count":            500,
+    "conditional_state":      700,
+    "duration_category":      800,
+    "temporal_location":     1447,
 }
-# Sum = 37+175+298+243+360+440+500+700+800+1447 = 5000
+# These defaults describe the sampling script, before human review.
 
 DEFAULT_VERIFIED_TARGET = 5000
 DEFAULT_QUALITY_SAMPLE_SIZE = 500

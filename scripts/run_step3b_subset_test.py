@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """
-Run a safe subset test for step3b taskwise pipeline.
+Legacy subset test for the separate step3b_build_skeletons_taskwise module.
+That module is not included in this release. The standard builder is
+step3b_build_skeletons.py and has a different interface.
 
 What it does:
 1) Scan reasoning_units and find files containing target dims.

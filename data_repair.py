@@ -2,27 +2,18 @@
 """
 TOC-Bench Data Repair
 =====================
-Auditable answer-label and ordering fixes for toc_bench_clean.json:
+Prepare a reviewed export for evaluation. Use answer_final.json directly
+when evaluating the published benchmark.
 
-  A1. correct_answer='d' (lowercase) on 1 item → uppercase to 'D'
-  A2. SP imbalance: 121 A vs 66 B (always-A baseline = 64.7%)
-      → randomly flip A↔B on excess A-correct items so distribution is ~50/50.
-        Flipping is purely a label swap (statement_A ↔ statement_B,
-        correct_answer toggled). Question text and option semantics are
-        identical — only display order changes.
-  A2b. ReID answer-position balance: after the aggregate SP repair, swap
-       statement positions within ReID until A/B differs by at most one.
-       For the released 23-item subset this yields 11/12. This is also a
-       display-order change and preserves QA semantics.
+A1 normalizes lowercase answer letters. A2 swaps statement positions when
+A is overrepresented. A2b balances positions within the ReID subset.
+A3 checks ordering references, retaining two historical exceptions for
+review when processing older inputs. A4 rebalances four-choice positions.
+Swapping an option also moves its answer key. These operations do not
+infer the chronology of events or resolve object identities from video.
 
-Output: toc_bench_clean_v2.json (same schema, with metadata.repair_log
-added per item that was modified).
-
-Usage:
-    python data_repair.py \
-        --in /mnt/user-data/uploads/toc_bench_clean.json \
-        --out /mnt/user-data/outputs/toc_bench_clean_v2.json \
-        --seed 42
+Example:
+    python data_repair.py --in reviewed.json --out repaired.json --seed 42
 """
 
 import argparse
@@ -74,8 +65,7 @@ def rebalance_sp_answers(items, rng):
         sa = it.get("statement_A")
         sb = it.get("statement_B")
         if sa is None or sb is None:
-            # SP items in this dataset use option_A/option_B keys?
-            # Check both naming conventions to be safe.
+            # Some exports use option_A and option_B for statement pairs.
             sa = it.get("option_A")
             sb = it.get("option_B")
             if sa is None or sb is None:
@@ -229,6 +219,9 @@ def rebalance_mcq4_answers(items, rng):
     return swaps_done, before, after
 
 
+# Legacy exports could contain three labels for these four-event questions.
+# Both keys are complete in answer_final.json. This exception only retains
+# an incomplete input for review and does not reconstruct the missing label.
 KEEP_INVALID_ORDERING_QA_IDS = {
     "7d73a701e7a6",
     "e258822dd00a",
@@ -236,9 +229,10 @@ KEEP_INVALID_ORDERING_QA_IDS = {
 
 
 def drop_invalid_ordering(items):
-    """A3: drop ordering items whose correct_order has duplicate letters or
-    wrong length (these are ground-truth bugs; can't fix without watching
-    the video).
+    """Check length, uniqueness and membership in A-D for ordering keys.
+
+    Return retained items, dropped records and separately logged exceptions.
+    A complete key passes the ordinary validity check regardless of its ID.
     """
     kept = []
     dropped = []

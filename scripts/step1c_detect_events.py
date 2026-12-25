@@ -105,7 +105,7 @@ def compute_baseline_area(mask_areas, visible, idx, window=10):
 def classify_temporal_position(frame, total_frames):
     """Classify a frame index into a temporal bucket from config.TIME_BUCKETS.
 
-    v2: 4 buckets均分 (user decision Q1):
+    Default intervals cover four equal parts of the clip:
         beginning (0-25%) / early (25-50%) / late (50-75%) / end (75-100%).
 
     The function reads TIME_BUCKETS from config, so changing the config
@@ -159,8 +159,7 @@ def classify_spatial_position(bbox, img_width, img_height):
 def classify_duration_category(duration_frames, fps):
     """Classify a duration in frames into a human-readable category.
 
-    v2: 4 buckets from config.DURATION_BUCKETS (user decision Q2: v1 style).
-    Reads thresholds from config so changes propagate automatically.
+    Compare the duration in seconds with the bounds in DURATION_BUCKETS.
     """
     if fps <= 0:
         fps = 6.0

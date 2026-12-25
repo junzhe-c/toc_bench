@@ -8,8 +8,8 @@ Per-format extraction from free-form model output. Robust to:
   - "The answer is X" verbose responses
   - markdown formatting (**X**, "X", etc.)
 
-Returns a normalized answer string, or None if extraction failed.
-None is treated as INCORRECT in scoring (not abstain).
+Returns a string for a choice or count, a list of labels for an ordering,
+or None on extraction failure. A scored prediction of None is incorrect.
 
 Per format:
   mcq_4         → 'A' / 'B' / 'C' / 'D' / None
@@ -130,8 +130,11 @@ _ORDERING_LETTERS = re.compile(r"\b([A-D])\b", re.IGNORECASE)
 
 
 def extract_ordering(text: str, k: int) -> Optional[List[str]]:
-    """Pull out the first k unique letters in order. Letters past k are
-    ignored. Returns None if fewer than k unique letters found."""
+    """Read the first k distinct standalone A-D labels in response order.
+
+    Return None if fewer than k are found. The scorer compares the entire
+    extracted list with the reference permutation.
+    """
     if not text:
         return None
     text = _final_answer_region(text)

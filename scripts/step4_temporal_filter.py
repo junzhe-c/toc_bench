@@ -2,23 +2,25 @@
 """
 TOC-Bench Step 4: Temporal Necessity Filter (Qwen3-VL-8B)
 ==========================================================
-Three independent filter layers, each run separately and saved to its
-own result file.  A QA item must pass ALL three layers to enter the
-final benchmark.
+Run the probes separately and combine their pass flags. A candidate must
+pass each applicable probe before sampling for human verification.
+FILTER_LAYERS exempts ReID from all probes and Count from text only.
 
-Layer 1 — text_only:
-    Qwen3-VL-8B receives ONLY the question + options (no images).
-    If it answers correctly → text leaks the answer → mark FAIL.
+Text only
+    Reject a statement pair after three correct responses in three trials.
+    Other eligible formats use one trial.
 
-Layer 2 — single_frame:
-    Qwen3-VL-8B receives ONE randomly sampled frame + question.
-    If it answers correctly → spatial info suffices → mark FAIL.
+Single frame
+    Show one frame per call in dispersed temporal order. Reject at three
+    correct responses in up to eight probes for MCQ and Count, five in
+    eight for statement pairs, or two in six for ordering. Stop when the
+    remaining probes cannot affect the decision.
 
-Layer 3 — shuffled:
-    Qwen3-VL-8B receives frames in CORRECT order → record accuracy.
-    Then receives frames in SHUFFLED order → record accuracy.
-    If ordered correct but shuffled also correct → temporal order not
-    needed → mark FAIL.
+Ordered and shuffled frames
+    Use the same set of up to 16 frames in each condition. Reject only
+    when the model meets the success threshold in both conditions.
+    Statement pairs require three correct trials in each condition.
+    Other eligible formats use one trial per condition.
 
 Supports four QA formats from step 3c (v2 naming):
     mcq_4          — 4-way multiple choice (A/B/C/D)
@@ -29,15 +31,14 @@ Supports four QA formats from step 3c (v2 naming):
 All prompts read the polished_* fields written by step 3c v2 when present,
 falling back to the raw question/option/statement fields otherwise.
 
-Per-layer dim exemption is supported via config.FILTER_LAYERS[layer]
-.enabled_dims — items whose dim is not enabled for a layer are marked
-passed for that layer without consuming a model inference.
+An exempt probe records a pass without inference. Visual probes also
+record a pass with a separate note when no frames are available.
 
 Each layer writes its results independently:
-    QA_DIR/filtered/layer1_text_only.json
-    QA_DIR/filtered/layer2_single_frame.json
-    QA_DIR/filtered/layer3_shuffled.json
-    QA_DIR/filtered/_combined.json          (intersection of all passed)
+    QA_DIR/filtered_natural/layer1_text_only.json
+    QA_DIR/filtered_natural/layer2_single_frame.json
+    QA_DIR/filtered_natural/layer3_shuffled.json
+    QA_DIR/filtered_natural/_combined.json          (intersection of all passed)
 
 Usage:
     python step4_temporal_filter.py --layer text_only
@@ -228,9 +229,9 @@ def layer_applies_to_item(layer_name, item):
     based on config.FILTER_LAYERS[layer].enabled_dims.
 
     Rules:
-      - "all" (default): always run
+      - "all" (default): run unless the dimension is exempt
       - list of dim names: run only if item.dim is in the list
-      - "exempt_dims": list of dim names to skip (opposite semantics)
+      - "exempt_dims": always skip these dimensions, even with "all"
     Returns True if the layer should run, False if the item should be
     auto-marked as passed for this layer.
     """
@@ -795,21 +796,17 @@ def make_checkpoint_fn(shard_file, layer, layer_desc, done_items,
 
 
 
-# For sp (50% random baseline), a single trial is too noisy.
-# We run 3 trials and require ALL correct to FAIL (unanimous).
-# P(all 3 correct by chance) = 0.5^3 = 12.5% — much better than 50%.
-# For mcq_4 (25%), ordering (<17%), and numerical (~25%), single trial suffices.
+# Each applicable format uses one trial unless overridden below.
+# Statement pairs require all three correct responses for rejection.
 TEXTONLY_REPEAT_FORMATS = {"sp": 3}                # format → n_trials
 TEXTONLY_MAJORITY = {"sp": 3}                       # format → min correct to FAIL
 
 
 def run_text_only(items, engine, checkpoint_fn=None, checkpoint_every=100):
     """
-    For each item, ask Qwen3-VL in text-only mode (no images).
-    If model answers correctly → text leaks answer → FAIL.
-
-    For statement_pair: runs 3 trials, requires majority (≥2/3) correct
-    to FAIL, reducing false-positive rate from 50% to ~25%.
+    Reject an eligible item when its text-only responses reach the
+    format threshold. For a statement pair, any incorrect response
+    makes the three-of-three threshold unreachable.
 
     If checkpoint_fn is provided, it is called every `checkpoint_every`
     items with the current partial `results` list. The callable is
@@ -850,10 +847,10 @@ def run_text_only(items, engine, checkpoint_fn=None, checkpoint_every=100):
             total_calls += 1
             if is_correct:
                 n_correct += 1
-            # Early stop: already reached majority
+            # Early stop: rejection threshold reached
             if n_correct >= majority_k:
                 break
-            # Early stop: impossible to reach majority
+            # Early stop: rejection threshold out of reach
             remaining = n_trials - (trial + 1)
             if n_correct + remaining < majority_k:
                 break
@@ -924,13 +921,8 @@ def run_text_only(items, engine, checkpoint_fn=None, checkpoint_every=100):
 
 def _dispersed_order(n):
     """
-    Generate a frame index ordering that maximizes temporal spread.
-    Uses binary-split insertion: first the middle, then quartiles,
-    then eighths, etc. — so even if we stop after 3 frames, we've
-    covered beginning, middle, and end.
-
-    Example for n=16:
-      [8, 4, 12, 2, 6, 10, 14, 1, 3, 5, 7, 9, 11, 13, 15, 0]
+    Visit lower midpoints of successive subintervals in breadth-first order.
+    For 16 frames the first eight indices are 7, 3, 11, 1, 5, 9, 13 and 0.
     """
     if n <= 0:
         return []
@@ -965,12 +957,8 @@ def _dispersed_order(n):
 
 
 # Fail thresholds per format: (max_probes, min_correct_to_fail)
-# Calibrated against random baselines:
-#   mcq_4:      25% random → P(≥3 in 8) ≈ 32% → k=3 has ~68% specificity
-#   sp:         50% random → P(≥5 in 8) ≈ 36% → k=5 gives ~64% specificity
-#   ordering_3: ~17% random → k=2 very unlikely by chance
-#   ordering_4:  ~4% random → k=2 extremely unlikely by chance
-#   numerical:  ~25% random (4 buckets) → k=3 treated like mcq_4
+# Each call uses one frame. The first value caps the number of calls.
+# The second is the number of correct responses that rejects the item.
 SINGLE_FRAME_THRESHOLDS = {
     "mcq_4":       (8, 3),
     "sp":          (8, 5),
@@ -1148,21 +1136,14 @@ def run_single_frame(items, engine, rng, checkpoint_fn=None,
 def run_shuffled(items, engine, rng, n_frames=16, delta_threshold=0.05,
                  checkpoint_fn=None, checkpoint_every=100):
     """
-    For each item:
-      1. Feed frames in CORRECT order → get prediction(s)
-      2. Feed frames in SHUFFLED order → get prediction(s)
-      3. Decision:
-         PASS if ordered correct AND shuffled wrong (needs temporal order)
-         PASS if ordered wrong (model can't solve it either way — keep it)
-         FAIL if both correct (temporal order not needed)
-         FAIL if ordered wrong AND shuffled correct (anomaly)
-
-    For statement_pair (50% random baseline): runs 3 trials each for
-    ordered and shuffled, using majority vote to reduce noise.
-    For mcq_4 and ordering: single trial suffices.
+    Test the same frames in chronological and shuffled order.
+    Reject only if both conditions reach the required number of correct
+    responses. For statement pairs this means three out of three in each
+    order, with early stopping as soon as unanimity becomes impossible.
+    Other formats use one trial per order. The decision uses counts.
     """
     SHUFFLE_REPEAT_FORMATS = {"sp": 3}
-    SHUFFLE_MAJORITY = {"sp": 3}  # unanimous: all 3 correct → FAIL
+    SHUFFLE_MAJORITY = {"sp": 3}  # require unanimity in each order
 
     results = []
     n_ordered_correct = 0
@@ -1246,11 +1227,11 @@ def run_shuffled(items, engine, rng, n_frames=16, delta_threshold=0.05,
 
         # Decision
         if ordered_correct and not shuffled_correct:
-            passed = True   # needs temporal order
+            passed = True   # threshold reached only in chronological order
         elif not ordered_correct:
-            passed = True   # hard item, keep it
+            passed = True   # chronological threshold missed
         else:
-            passed = False  # both correct or shuffled-only correct
+            passed = False  # threshold reached in both conditions
 
         item["layer3_result"] = {
             "ordered_pred": ordered_preds[-1]["predicted"],
@@ -1312,8 +1293,9 @@ def run_shuffled(items, engine, rng, n_frames=16, delta_threshold=0.05,
 
 def combine_layers(filter_dir):
     """
-    Load all layer results and compute the intersection: items that
-    passed ALL available layers.
+    Keep items with no failure among the available results. A missing
+    layer file or missing entry does not count as a failed probe. Check
+    that all three result files are complete before combining a full run.
     """
     layer_files = {
         "text_only": filter_dir / "layer1_text_only.json",

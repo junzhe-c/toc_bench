@@ -1,24 +1,18 @@
 """
-TOC-Bench Configuration v2
-=============================================================================
-All paths, parameters, dim/format/bucket definitions, and data source specs.
+TOC-Bench construction settings
 
-Changes from v1:
-  - NEW: 11 candidate dimension definitions; 10 retained in the released benchmark
-  - NEW: 4 conceptual task formats (added Numerical; ordering has 3/4-event serializations)
-  - NEW: 3-bucket temporal / duration / spatial-direction systems
-  - NEW: SAM3 post-processing config (方案 C: ID repair + instance_confidence)
-  - NEW: Per-dim precondition and answer-balancing rules
-  - NEW: step3c do-not-paraphrase lockdown list
-  - REMOVED: EVENT_CONFUSIONS table (each dim now has its own distractor rule)
-  - REMOVED: old 16-dim schema in QA_CONFIG
+The pipeline defines 11 candidate dimensions. The released benchmark
+uses 10, excluding occluder_identity. Ordering has separate three- and
+four-event encodings within one of the four task formats.
+Construction targets describe candidate generation. Use answer_final.json
+for the released items and their answer distributions.
 """
 
 import os
 from pathlib import Path
 
 # =============================================================================
-# 1. Directory Layout (unchanged from v1)
+# 1. Directory Layout
 # =============================================================================
 ROOT = Path(os.environ.get("TOC_BENCH_ROOT", "benchdata"))
 
@@ -37,7 +31,7 @@ for d in [VIDEOS_DIR, FRAMES_DIR, TRACKS_DIR, EVENTS_DIR,
 
 
 # =============================================================================
-# 2. Data Sources (unchanged from v1)
+# 2. Data Sources
 # =============================================================================
 DATA_SOURCES = {
     "perception_test": {
@@ -114,7 +108,7 @@ DATA_SOURCES = {
 
 
 # =============================================================================
-# 3. VLM-Guided Prompt Generation (Qwen3-VL-8B) — unchanged from v1
+# 3. VLM-Guided Prompt Generation (Qwen3-VL-8B)
 # =============================================================================
 VLM_CONFIG = {
     "model_name": "/root/autodl-tmp/Qwen3-VL-8B-Instruct",
@@ -162,7 +156,7 @@ SAM3_CONFIG = {
 }
 
 # -----------------------------------------------------------------------------
-# NEW in v2: 方案 C — SAM3 post-processing for instance stability
+# SAM3 post-processing for instance stability
 # -----------------------------------------------------------------------------
 # After SAM3 tracking produces raw obj_id assignments, we run a post-processing
 # pass that (a) detects ID splits/swaps, (b) merges spurious short fragments,
@@ -209,8 +203,8 @@ SAM3_POSTPROC_CONFIG = {
     #   confidence = base_score * split_penalty * swap_penalty * coverage_bonus
     # where:
     #   base_score    = mean SAM3 confidence across visible frames [0, 1]
-    #   split_penalty = 1.0 - 0.15 * num_merge_operations_applied
-    #   swap_penalty  = 1.0 - 0.25 * num_unresolved_swaps_detected
+    #   split_penalty = max(0, 1.0 - 0.15 * num_merge_operations_applied)
+    #   swap_penalty  = max(0, 1.0 - 0.25 * num_unresolved_swaps_detected)
     #   coverage_bonus= 1.0 if visible_ratio >= 0.3, else 0.8
 
     # --- C-dim gate threshold ---
@@ -225,7 +219,7 @@ SAM3_POSTPROC_CONFIG = {
 
 
 # =============================================================================
-# 5. Event Detection Parameters (unchanged from v1)
+# 5. Event Detection Parameters
 # =============================================================================
 EVENT_CONFIG = {
     "baseline_window": 10,
@@ -245,7 +239,7 @@ EVENT_CONFIG = {
 
 
 # -----------------------------------------------------------------------------
-# NEW in v2: per-video statistics computed after event detection
+# Per-video statistics computed after event detection
 # Used by step1c to emit additional fields for downstream QA generation
 # -----------------------------------------------------------------------------
 EVENT_STATS_CONFIG = {
@@ -276,7 +270,7 @@ EVENT_STATS_CONFIG = {
 
 
 # =============================================================================
-# 6. Video Filtering Criteria (unchanged from v1)
+# 6. Video Filtering Criteria
 # =============================================================================
 FILTER_CONFIG = {
     "min_tracked_objects": 2,
@@ -288,7 +282,7 @@ FILTER_CONFIG = {
 
 
 # =============================================================================
-# 7. QA Dimensions — v2 schema (REPLACES old hard_negative_types etc.)
+# 7. Candidate dimensions
 # =============================================================================
 #
 # 11 candidate dimension definitions organized into tiers by what they test.
@@ -303,7 +297,7 @@ FILTER_CONFIG = {
 # Each dim declares:
 #   tier           — "tier1", "tier2", "tier3"
 #   format         — which of the 4 conceptual task formats to use
-#   target_ratio   — target fraction of total QA (roughly 1/3 per tier)
+#   target_ratio   — design weight for candidates, before filtering and review
 #   c_critical     — if True, requires instance_confidence >= 0.7
 #   notes          — design rationale for future reference
 # =============================================================================
@@ -326,8 +320,7 @@ DIMENSIONS = {
         "tier": "tier1",
         "format": "mcq_4",
         "target_ratio": 0.03,
-        # Low target because this dim will be hit hard by step4 shuffled layer
-        # User decision: 不豁免 shuffled. Accept low survival rate.
+        # Duration questions are eligible for the shuffled probe.
         "c_critical": False,
         "allow_multi_event": "bucket_consistent_only",
         # Multi-event allowed if all instances fall in the same duration bucket
@@ -436,7 +429,7 @@ DIMENSIONS = {
 
 
 # =============================================================================
-# 8. Formats (NEW in v2) — declares what each format expects
+# 8. Formats — declares what each format expects
 # =============================================================================
 FORMATS = {
     "mcq_4": {
@@ -463,20 +456,17 @@ FORMATS = {
         "options_count": None,
         "output_example": "3",
         "allowed_values": ["2", "3", "4", "5 or more"],
-        # User decision Q3: 扩到 4 档（2 / 3 / 4 / 5 or more）
-        # Strict matching against these string values
-        # (user decision: 严格匹配, report single accuracy)
+        # The scorer compares the normalized count category to the key.
     },
 }
 
 
 # =============================================================================
-# 9. Buckets (NEW in v2) — replaces old TIME_BUCKETS, DURATION_BUCKETS
+# 9. Time, duration and displacement categories
 # =============================================================================
 
 # Temporal buckets — used by temporal_location
-# 4 buckets均分 (user decision Q1: 方案 ①)
-# Event's center-frame ratio to total frames determines the bucket.
+# Step 3a divides the representative frame index by (num_frames - 1).
 TIME_BUCKETS = {
     "beginning":  (0.00, 0.25),
     "early":      (0.25, 0.50),
@@ -485,9 +475,7 @@ TIME_BUCKETS = {
 }
 
 # Duration buckets — used by duration_category
-# 4 buckets (user decision Q2: v1 风格, 接受同义化风险)
-# ⚠️ Known issue: "very briefly" vs "briefly" are near-synonyms in English.
-# User has accepted this risk in favor of 4-option uniformity.
+# Durations in seconds. Each interval includes its lower bound only.
 DURATION_BUCKETS = {
     "very briefly":             (0.0, 0.5),
     "briefly":                  (0.5, 2.0),
@@ -528,7 +516,7 @@ CONDITIONAL_STATE_OPTIONS = [
 
 
 # =============================================================================
-# 10. Referring Expression Constraints (NEW in v2)
+# 10. Referring Expression Constraints
 # =============================================================================
 # Modifiers we can detect in a ref expr and use to exclude certain dims.
 
@@ -545,7 +533,7 @@ REF_EXPR_MODIFIERS = {
     ],
     "count": [
         "only", "single", "twice", "thrice", "multiple", "many",
-        # "#1", "#2", "#3" 等 digit suffixes handled separately
+        # "#1", "#2", "#3" and other digit suffixes are handled separately
     ],
 }
 
@@ -562,19 +550,19 @@ REF_EXPR_CONFIG = {
 
 
 # =============================================================================
-# 11. step3c Surface Realization Constraints (NEW in v2)
+# 11. step3c Surface Realization Constraints
 # =============================================================================
 
 # Tokens and phrases that step3c MUST NOT paraphrase — preserves schema consistency.
 # Any LLM prompt for step3c should include this list explicitly.
 DO_NOT_PARAPHRASE = [
-    # Duration bucket labels (4 labels, user decision Q2)
+    # Duration bucket labels (four labels)
     "very briefly",
     "briefly",
     "for several seconds",
     "for an extended period",
 
-    # Temporal bucket labels (4 labels, user decision Q1)
+    # Temporal bucket labels (four labels)
     "beginning",
     "early",
     "late",
@@ -613,40 +601,30 @@ DO_NOT_PARAPHRASE = [
 
 
 # =============================================================================
-# 12. step3b Skeleton Generation Config (NEW in v2)
+# 12. Temporal filtering and numerical answer extraction
 # =============================================================================
 
 FILTER_LAYERS = {
     "text_only": {
         "enabled_dims": "all",
         "exempt_dims": [
-            "reappear_identity",  # 100% label bias (Option α): Qwen's world
-                                  # prior answers "same one" without visual
-                                  # input, killing all 37/37. Not real text
-                                  # leakage — defer to human verification.
-            "event_count",        # Qwen's text-only prior always "5 or more",
-                                  # creating false fails for 5+ items. Not
-                                  # real text leakage.
+            # ReID candidates go to video review. A text-only preference
+            # for high counts would disproportionately remove 5+ items.
+            "reappear_identity",
+            "event_count",
         ],
     },
     "single_frame": {
         "enabled_dims": "all",
         "exempt_dims": [
-            "reappear_identity",  # Single-frame still hits the world prior;
-                                  # 37/37 failed with n_correct=5 all "A"
-                                  # predictions. Defer to human verification.
+            "reappear_identity",  # Reviewed with the full video.
         ],
     },
     "shuffled": {
         "enabled_dims": "all",
         "exempt_dims": [
-            "reappear_identity",  # Ordered and shuffled both hit world prior
-                                  # (ordered_n_correct=3, shuffled_n_correct=3
-                                  # all predicting "A"). Defer to human
-                                  # verification; annotators will determine
-                                  # whether these items are genuinely solvable.
+            "reappear_identity",  # Reviewed with the full video.
         ],
-        # User decision: 不豁免 duration_category, 接受低 survival
     },
 }
 
@@ -675,7 +653,7 @@ QA_CONFIG = {
 
 
 # =============================================================================
-# 15. Baseline Models (unchanged from v1)
+# 15. Baseline Models
 # =============================================================================
 BASELINE_MODELS = {
     "videochat2":        {"type": "classic",   "temporal": False},
@@ -694,7 +672,7 @@ BASELINE_MODELS = {
 
 
 # =============================================================================
-# 16. Sanity Checks (NEW in v2)
+# 16. Sanity Checks
 # =============================================================================
 # Validate that target_ratios sum to approximately 1.0
 
@@ -713,7 +691,7 @@ for dim_name, dim_cfg in DIMENSIONS.items():
 
 
 # =============================================================================
-# Helper accessors (NEW in v2)
+# Helper accessors
 # =============================================================================
 
 def get_dims_by_tier(tier: str):

@@ -4,46 +4,24 @@ TOC-Bench Evaluation Runner
 ============================
 Runs a single model over the benchmark and saves raw predictions.
 
-Architecture:
-  - All visual-language models go through an OpenAI-compatible client.
-    Local models are served by vLLM (`vllm serve <model>`) and Anthropic-/
-    OpenAI-/Google-hosted ones use their own base URLs.
-  - Pure-logic baselines (random, frequency, always_a, text_only_*) bypass
-    the HTTP layer.
-  - Per-format prompts are fixed and identical across models — never
-    model-tuned (TempCompass / TVBench protocol).
+Choose a model or baseline from MODEL_REGISTRY. The runner dispatches
+to a hosted API, a local server, a local model adapter or a logic baseline.
+Text-only models still use a client. Logic baselines run without a model.
 
-Input:
-    --bench    path to toc_bench_clean_v2.json (from data_repair.py)
-    --model    one of the keys in MODEL_REGISTRY (see below)
-    --videos-root  root dir containing video files (we resolve
-                   video_id → file path using a registry or convention)
-    --frames    how many uniform frames to sample (default 32)
+Use --bench answer_final.json for the published questions. Video models
+also require --videos-root. Set --frames to override the frame budget
+configured for a model. The fallback is 32 when no budget is configured.
 
 Output:
     --out      JSONL with one prediction per line:
                {qa_id, model, format, raw_response, extracted_answer,
                 latency_s, error}
 
-Usage examples:
-    # Pure baseline (no GPU/API needed):
-    python eval_runner.py --model random --bench .../toc_bench_v2.json \\
-                          --out preds_random.jsonl
+Example for a logic baseline:
+    python eval_runner.py --model random --bench answer_final.json --out random.jsonl
 
-    # Local vLLM (start `vllm serve Qwen/Qwen2.5-VL-7B-Instruct` first):
-    python eval_runner.py --model qwen2.5-vl-7b \\
-        --bench .../toc_bench_v2.json --videos-root /data/videos \\
-        --frames 32 --out preds_qwen7b.jsonl --concurrency 8
-
-    # Closed-source API (set ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY):
-    python eval_runner.py --model gpt-5 \\
-        --bench .../toc_bench_v2.json --videos-root /data/videos \\
-        --frames 32 --out preds_gpt5.jsonl --concurrency 4
-
-The runner is RESUMABLE — it skips qa_ids already present in --out.
-
-Hugging Face cache: set HF_HOME (e.g. export HF_HOME=/root/autodl-tmp/cache)
-for both this script and `hf download` so weights land under HF_HOME/hub once.
+The runner skips question IDs already in the output file. Use a separate
+output file for each benchmark version, model and input setting.
 """
 
 import argparse
@@ -90,22 +68,16 @@ _normalize_hf_cache_env()
 # =============================================================================
 # Model Registry
 # =============================================================================
-# Each model gets a config dict. The KIND determines code path:
-#   "openai_video"   — OpenAI-compatible chat API with video input. Used for
-#                      vLLM-served local models AND OpenAI/Anthropic-hosted ones.
-#                      Frames are sent as base64-encoded image_url parts.
-#   "openai_text"    — same API, but skip frames (text-only baseline).
-#   "google_video"   — Google Gemini API; uses google-genai SDK with native
-#                      video upload. (Different SDK shape than OpenAI.)
-#   "logic"          — Pure logic baseline; no network, no GPU.
-#
+# The registry selects an adapter for each model. Video API adapters
+# send sampled images. The text-only adapter omits the frames. The
+# hf_video adapter loads a model locally. Logic baselines need no client.
 # Local vLLM services are started SEPARATELY by the user. The runner just
 # points base_url at the right endpoint.
 # =============================================================================
 
 MODEL_REGISTRY = {
        # =========================================================================
-    # A. Closed-source / API models (9)
+    # Hosted models
     # =========================================================================
     "gemini-3.1-pro-preview": {
         "kind": "openai_video",
@@ -184,7 +156,7 @@ MODEL_REGISTRY = {
     },
 
     # =========================================================================
-    # B. Open-source generalist (6)
+    # General-purpose open-weight models
     # =========================================================================
     "qwen2.5-vl-72b": {
         "kind": "openai_video",
@@ -217,8 +189,7 @@ MODEL_REGISTRY = {
     },
 
     # =========================================================================
-    # F. Reasoning / thinking models (3) — emit <think>...</think> CoT
-    # before the final answer. Get reported separately in paper Section 5.X.
+    # Reasoning models may return intermediate text before the final answer.
     # =========================================================================
     "qwen3-vl-8b-thinking": {
         "kind": "hf_video",
@@ -299,7 +270,7 @@ MODEL_REGISTRY = {
     },
 
     # =========================================================================
-    # C. Open-source video specialists (4) — TOC-Bench's natural opponents
+    # Video-specialized models
     # =========================================================================
     "llava-video-72b": {
         "kind": "hf_video",
@@ -334,7 +305,7 @@ MODEL_REGISTRY = {
     },
 
     # =========================================================================
-    # D. Classic / historical reference (2)
+    # Earlier video models
     # =========================================================================
     "video-llava-7b": {
         "kind": "hf_video",
@@ -361,7 +332,7 @@ MODEL_REGISTRY = {
     },
 
     # =========================================================================
-    # E. Ablation baselines (4)
+    # Input controls and logic baselines
     # =========================================================================
     "llava-ov-7b-1frame": {
         "kind": "hf_video",
@@ -385,7 +356,7 @@ MODEL_REGISTRY = {
     "random": {"kind": "logic", "logic_kind": "random", "category": "ablation"},
     "frequency": {"kind": "logic", "logic_kind": "frequency", "category": "ablation"},
 
-    # Always-A is kept for diagnostic but not in the main paper table:
+    # Fixed-position baseline for checking answer-position bias.
     "always_a": {"kind": "logic", "logic_kind": "always_a", "category": "diagnostic"},
 }
 
@@ -519,7 +490,7 @@ def sample_frames_uniform(video_path, n_frames, kind='video_file'):
 
 
 # =============================================================================
-# Prompt builder (per format) — IDENTICAL across all models
+# Shared prompt builder by task format
 # =============================================================================
 
 def build_prompt(item):

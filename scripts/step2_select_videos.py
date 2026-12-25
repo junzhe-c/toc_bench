@@ -2,7 +2,8 @@
 """
 TOC-Bench Step 2: Phenomenon-First Video Selection
 ====================================================
-Selects ~1,000 videos from the 13,000+ that passed Step 1c filtering.
+Select videos from the Step 1c candidate pool. The --total argument sets
+the requested size. The number selected also depends on the available clips.
 
 Design principles (in priority order):
   1. Phenomenon balance  — every temporal phenomenon slot has enough videos

@@ -2,30 +2,23 @@
 """
 TOC-Bench Metrics
 =================
-Reads benchmark JSON + one prediction JSONL, scores predictions, prints
-the standard report:
+Score one or more prediction files against the same benchmark.
 
-  1. Overall accuracy
-  2. Macro-by-dim accuracy (mean of per-dim accuracies)
-  3. Tier-weighted accuracy (Tier1×0.32 + Tier2×0.43 + Tier3×0.25)
-  4. Hallucination Detection Accuracy (HDA), with per-variant break-down
+Overall accuracy uses questions with a prediction record. An unparseable
+answer in a record counts as incorrect. A missing record is reported under
+n_missing_preds and excluded from the denominator. Check n_scored against
+n_total before reporting a full-set result.
 
-Plus per-dim, per-format, and per-source tables.
+Choice and count answers use exact string equality after extraction.
+Ordering requires an exact match to the complete sequence of labels.
 
-Scoring:
-  - mcq_4 / sp / numerical: extracted == correct_answer (string equality)
-  - ordering: extracted == correct_order (list equality, both order-sensitive)
-  - extracted is None or extraction failed → counted as INCORRECT (not abstain)
+Hallucination diagnostic accuracy (HDA) pools subject variants (variant_a)
+and event variants (variant_b). Both denials and descriptions are scored
+against the verified answer. Distractor-only questions are separate.
+Macro and tier-weighted accuracy are additional summaries.
 
-Usage:
-    python compute_metrics.py \\
-        --bench /path/to/toc_bench_clean_v2.json \\
-        --preds /path/to/preds_<model>.jsonl
-
-    # Compare multiple models in one table:
-    python compute_metrics.py \\
-        --bench .../toc_bench_clean_v2.json \\
-        --preds preds_random.jsonl preds_frequency.jsonl preds_qwen7b.jsonl
+Example:
+    python compute_metrics.py --bench answer_final.json --preds predictions.jsonl
 """
 
 import argparse
@@ -34,14 +27,14 @@ from collections import defaultdict, Counter
 from pathlib import Path
 
 
-# Tier weights (from TOC-Bench design: Tier1 32%, Tier2 43%, Tier3 25%)
+# Fixed weights for the optional tier-weighted summary only.
 TIER_WEIGHTS = {
     "tier1": 0.32,
     "tier2": 0.43,
     "tier3": 0.25,
 }
 
-# Random-chance baselines per format
+# Uniform guessing over the permitted answers, including four count categories.
 RANDOM_CHANCE = {
     "mcq_4": 0.25,
     "sp": 0.50,
@@ -139,8 +132,7 @@ def compute_one_model(items, preds_by_qa, model_name):
     per_format = {f: v["correct"] / max(1, v["total"]) for f, v in by_format.items()}
     per_source = {s: v["correct"] / max(1, v["total"]) for s, v in by_source.items()}
 
-    # Macro-by-dim: mean of per-dim accuracies (skip dims with <10 items
-    # to avoid noise; TVBench-style)
+    # Macro average over dimensions with at least ten scored items.
     valid_dims = [d for d in per_dim if by_dim[d]["total"] >= 10]
     macro_dim = (sum(per_dim[d] for d in valid_dims) / max(1, len(valid_dims))
                  if valid_dims else 0.0)
@@ -149,7 +141,7 @@ def compute_one_model(items, preds_by_qa, model_name):
     tier_weighted = sum(
         per_tier.get(t, 0.0) * w for t, w in TIER_WEIGHTS.items())
 
-    # HDA: only on hallu items (variant_a + variant_b)
+    # Pool correct answers and totals across the two premise variants.
     hda_total = (hallu_buckets["variant_a"]["total"]
                  + hallu_buckets["variant_b"]["total"])
     hda_correct = (hallu_buckets["variant_a"]["correct"]

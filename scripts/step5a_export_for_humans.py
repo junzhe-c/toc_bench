@@ -2,16 +2,13 @@
 """
 TOC-Bench Step 5a (v2): Export for Human Verification
 ======================================================
-Takes the combined filter output (_combined.json) from step4 v2 and
-produces:
+Export candidates for human verification. With no --input, this reads
+the combined filter output. Pass the Step 4b sample explicitly to export
+only selected questions.
 
-  1. toc_bench_clean.json     — final benchmark JSON (polished text,
-                                 internal debug fields stripped)
-  2. annotation_sheet.xlsx    — Excel for human annotators, 4 sheets
-                                 (MCQ / Ordering / Statement Pair /
-                                  Numerical) + Summary
-  3. consolidate_videos.sh    — shell script to copy/convert all videos
-                                 into a flat folder as .mp4
+  toc_bench_clean.json   Proposed answers and polished text before review.
+  annotation_sheet.xlsx  Worksheets for the four task formats and a summary.
+  consolidate_videos.sh  Helper for collecting the corresponding media.
 
 Key v2 contracts:
   - Reads polished_* fields written by step3c v2 (polished_question,
@@ -27,7 +24,7 @@ Key v2 contracts:
 
 Usage:
     python step5a_export_for_humans.py
-    python step5a_export_for_humans.py --input path/to/_combined.json
+    python step5a_export_for_humans.py --input path/to/toc_bench_verified.json
     python step5a_export_for_humans.py --sample 1000  # random stratified subset
 """
 
