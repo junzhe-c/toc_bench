@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """
-Fix duplicate labels in existing track JSONs.
-Adds #N suffix when multiple objects share the same label.
+Disambiguate repeated object labels within a track file using numbered suffixes.
 
 Usage:
-    python fix_duplicate_labels.py
+    python scripts/fix_duplicate_labels.py
 """
 
 import json
@@ -27,7 +26,6 @@ def fix_labels(track_path):
     # Count how many times each base label appears
     label_counts = Counter(obj["label"] for obj in objects)
 
-    # Only fix if there are duplicates
     has_dupes = any(c > 1 for c in label_counts.values())
     if not has_dupes:
         return False
@@ -40,7 +38,6 @@ def fix_labels(track_path):
             label_counter[base_label] = label_counter.get(base_label, 0) + 1
             obj["label"] = f"{base_label} #{label_counter[base_label]}"
 
-    # Update object_labels if present in vlm_prompts context
     data["objects"] = objects
 
     with open(track_path, "w") as f:

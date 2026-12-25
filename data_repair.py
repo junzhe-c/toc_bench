@@ -5,12 +5,10 @@ TOC-Bench Data Repair
 Prepare a reviewed export for evaluation. Use answer_final.json directly
 when evaluating the published benchmark.
 
-A1 normalizes lowercase answer letters. A2 swaps statement positions when
-A is overrepresented. A2b balances positions within the ReID subset.
-A3 checks ordering references, retaining two historical exceptions for
-review when processing older inputs. A4 rebalances four-choice positions.
-Swapping an option also moves its answer key. These operations do not
-infer the chronology of events or resolve object identities from video.
+The export pipeline normalizes answer letters, balances statement and
+multiple-choice positions, and validates event sequences. Option swaps
+preserve the association between each answer key and its text.
+Check event chronology and object identity against the source videos.
 
 Example:
     python data_repair.py --in reviewed.json --out repaired.json --seed 42
@@ -39,15 +37,10 @@ def fix_lowercase_answer(items):
 
 
 def rebalance_sp_answers(items, rng):
-    """A2: SP A/B distribution → ~50/50 by flipping excess.
+    """Balance statement positions when A is overrepresented.
 
-    Strategy:
-      - Find SP items: format == 'sp'
-      - Count A vs B
-      - Determine how many A→B flips needed: (n_A - n_B) // 2
-      - Randomly pick that many A-correct items and swap statement_A↔B
-      - After swap, correct_answer becomes 'B'
-    Question text is preserved; only the option labels are exchanged.
+    Select A-keyed items at random and swap each pair of statements
+    together with its answer key. The question text stays intact.
     """
     sp_items = [it for it in items if it.get("format") == "sp"]
     n_a = sum(1 for it in sp_items if it["correct_answer"] == "A")
@@ -86,11 +79,10 @@ def rebalance_sp_answers(items, rng):
 
 
 def rebalance_reid_answers(items):
-    """Balance ReID answer positions, yielding A/B=11/12 for the released set.
+    """Balance A/B positions for identity questions in stable qa_id order.
 
-    The operation swaps statement_A and statement_B together with the keyed
-    answer. It changes only display order, not the proposition judged by the
-    item. Selection is stable by qa_id so the repair is reproducible.
+    Each swap moves the key with its statement and preserves the
+    underlying same-object or different-object judgment.
     """
     reid_items = [
         it for it in items
@@ -143,19 +135,9 @@ def rebalance_reid_answers(items):
 
 
 def rebalance_mcq4_answers(items, rng):
-    """A4: MCQ_4 A/B/C/D distribution → ~25%/25%/25%/25%.
-
-    Strategy: greedy label rotation.
-      - Compute fair share = total/4
-      - For letters in surplus (count > fair_share), swap items with
-        letters in deficit (count < fair_share)
-      - Each swap exchanges the entire option_X / option_Y text and
-        updates correct_answer accordingly. Question and option semantics
-        are preserved; only the label assigned to each option changes.
-
-    Note: this preserves hallucination-option scrambling — if an option
-    text was "there is no X in this video", it just moves to a different
-    letter. The hallucination structure is intact.
+    """Balance answer positions by moving options from overrepresented
+    letters to underrepresented ones. Swap the full option text and move
+    the answer key with it, preserving the meaning of each choice.
     """
     mcq_items = [it for it in items if it.get("format") == "mcq_4"]
     n = len(mcq_items)
@@ -219,9 +201,7 @@ def rebalance_mcq4_answers(items, rng):
     return swaps_done, before, after
 
 
-# Legacy exports could contain three labels for these four-event questions.
-# Both keys are complete in answer_final.json. This exception only retains
-# an incomplete input for review and does not reconstruct the missing label.
+# Retain these IDs for manual review if their ordering keys fail validation.
 KEEP_INVALID_ORDERING_QA_IDS = {
     "7d73a701e7a6",
     "e258822dd00a",
@@ -295,11 +275,11 @@ def main():
     print(f"Loaded {len(items)} items from {args.in_path}")
     print()
 
-    # === Fix A1 ===
+    # Normalize answer labels.
     n_fixed_a1 = fix_lowercase_answer(items)
     print(f"[A1] Lowercase correct_answer fixed: {n_fixed_a1}")
 
-    # === Fix A2 ===
+    # Balance statement pairs.
     n_flipped, before_a, before_b, after_a, after_b = rebalance_sp_answers(items, rng)
     print(f"[A2] SP A/B before: {before_a}/{before_b} "
           f"(always-A baseline = {before_a/(before_a+before_b)*100:.1f}%)")
@@ -307,7 +287,7 @@ def main():
           f"(always-A baseline = {after_a/(after_a+after_b)*100:.1f}%)")
     print(f"     Items flipped: {n_flipped}")
 
-    # === Fix A2b ===
+    # Balance answer positions within the identity subset.
     n_reid_flipped, reid_before, reid_after = rebalance_reid_answers(items)
     print(f"[A2b] ReID A/B before: {reid_before['A']}/{reid_before['B']}")
     print(f"      ReID A/B after:  {reid_after['A']}/{reid_after['B']}")
@@ -320,7 +300,7 @@ def main():
         f"{final_sp_counts['A']}/{final_sp_counts['B']}"
     )
 
-    # === Fix A3 ===
+    # Validate ordering keys.
     items, dropped, kept_invalid = drop_invalid_ordering(items)
     data["items"] = items
     data["total_items"] = len(items)
@@ -331,7 +311,7 @@ def main():
     for d in kept_invalid:
         print(f"     + {d['qa_id']} [{d['format']}] {d['correct_order']} ({d['reason']})")
 
-    # === Fix A4 ===
+    # Balance four-choice questions.
     n_swaps, before_dist, after_dist = rebalance_mcq4_answers(items, rng)
     print(f"[A4] MCQ_4 A/B/C/D before: {before_dist}")
     print(f"     MCQ_4 A/B/C/D after:  {after_dist}")
@@ -344,7 +324,7 @@ def main():
               f"{max_letter_before/total*100:.1f}% → {max_letter_after/total*100:.1f}%")
     print()
 
-    # Update top-level version + add repair note
+    # Record the export settings and validation counts.
     data["version"] = data.get("version", "") + "+repaired"
     data["repair_summary"] = {
         "a1_lowercase_fixed": n_fixed_a1,

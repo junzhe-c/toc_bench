@@ -8,7 +8,7 @@ on referring expressions, event multiplicity and track confidence. Step 3b
 selects candidates and adds response options where the format requires them.
 
 Input:
-    EVENTS_DIR/<video_id>.json   (v2-augmented from step1c)
+    EVENTS_DIR/<video_id>.json   (event timelines from Step 1c)
     TRACKS_DIR/<video_id>.json   (postprocessed)
     FILTERED_DIR/selected_videos.json
 
@@ -134,16 +134,10 @@ def seconds_to_duration_bucket(seconds):
 
 
 def object_passes_c_gate(timeline):
-    """True if object has instance_confidence >= threshold (for C-dim gate).
-
-    Returns True when confidence is None AND the v2 config doesn't enforce,
-    but emits a warning via return value (None). We treat None as "unknown",
-    and default to PASS (backward compat during migration). Callers that
-    want strictness should explicitly check `== True`.
-    """
+    """Accept tracks with missing confidence or a score at or above the threshold."""
     conf = timeline.get("instance_confidence")
     if conf is None:
-        return True  # conservative: pass during migration
+        return True
     return conf >= C_DIM_MIN_CONFIDENCE
 
 
@@ -1093,7 +1087,7 @@ def main():
         json.dump(hallu_resources, f, indent=2)
 
     print("\n" + "=" * 60)
-    print("  Unit Extraction Summary (v2, 11 dims)")
+    print("  Unit Extraction Summary (11 candidate dimensions)")
     print("=" * 60)
     print(f"  Total units:         {agg_units_total:,}")
     print(f"  Videos with units:   {agg_videos_with_units:,}")

@@ -10,9 +10,9 @@ Downloads videos from 5 data sources:
   - STAR (manual)
 
 Usage:
-    python download_videos.py [--source perception_test] [--dry-run]
+    python scripts/step1a_download_videos.py [--source perception_test] [--dry-run]
 
-Set TOC_BENCH_ROOT env var to control the base directory (default: /data/toc_bench).
+Set TOC_BENCH_ROOT to choose the data directory (default: benchdata).
 """
 
 import argparse
@@ -114,9 +114,6 @@ def download_perception_test(config: dict, dry_run: bool = False) -> dict:
 
     final_count = len(list(video_dir.rglob("*.mp4")))
     print(f"  [OK] {final_count} videos ready in {video_dir}")
-
-    # Optionally clean up zip
-    # zip_path.unlink()
 
     return {"source": "perception_test", "status": "ok", "count": final_count}
 

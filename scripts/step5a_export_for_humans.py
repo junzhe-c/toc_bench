@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-TOC-Bench Step 5a (v2): Export for Human Verification
+TOC-Bench Step 5a: Export for Human Verification
 ======================================================
 Export candidates for human verification. With no --input, this reads
 the combined filter output. Pass the Step 4b sample explicitly to export
@@ -10,17 +10,11 @@ only selected questions.
   annotation_sheet.xlsx  Worksheets for the four task formats and a summary.
   consolidate_videos.sh  Helper for collecting the corresponding media.
 
-Key v2 contracts:
-  - Reads polished_* fields written by step3c v2 (polished_question,
-    polished_option_A..D, polished_statement_A/B, polished_events[i]
-    .event_text). Falls back to raw fields if polished not present.
-  - Uses v2 schema fields: dim, tier, subject_label (singular),
-    hallucination, has_hallucination_distractor. Drops v1 fields
-    (task_type, phenomenon, dimension, subject_labels).
-  - Supports all 4 v2 formats: mcq_4, sp, ordering_3/4, numerical.
-  - Hallucination items are exported normally (masked) so annotators
-    treat them like ordinary questions. The hallucination tag is
-    preserved in the clean JSON for post-hoc agreement analysis.
+The export uses polished question and option text when available and
+falls back to the corresponding template fields. It covers multiple
+choice, statement pairs, event ordering and numerical counts. The JSON
+retains the dimension, tier, subject and premise metadata. The workbook
+hides premise tags so annotators assess all questions in the same way.
 
 Usage:
     python step5a_export_for_humans.py
@@ -43,7 +37,7 @@ EXPORT_DIR = QA_DIR / "human_verification_natural"
 
 
 # ============================================================
-# Polished-field readers (v2)
+# Question, option and event text
 # ============================================================
 
 def _pq(item):
@@ -97,7 +91,7 @@ _STRIP_FIELDS = {
 def clean_item(item):
     """
     Strip internal/debug fields, keep only benchmark-facing fields.
-    Uses polished_* text when available. Preserves v2 metadata
+    Use polished_* text when available. Store task metadata
     (dim, tier, hallucination) under `metadata`.
     """
     fmt = item.get("format", "mcq_4")
@@ -131,7 +125,7 @@ def clean_item(item):
         base["correct_answer"] = item.get("correct_answer", "")
         base["allowed_answers"] = ["2", "3", "4", "5 or more"]
 
-    # v2 metadata (kept for analysis, not for evaluation).
+    # Keep task metadata in the JSON export.
     # Hallucination tag is preserved so we can check per-variant
     # human agreement, but it is not surfaced in the Excel sheet
     # given to annotators (see masking policy in docstring).
@@ -528,7 +522,7 @@ def build_video_script(clean_items, output_path, video_dest_dir):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="TOC-Bench Step 5a v2: Export for human verification"
+        description="TOC-Bench Step 5a: Export for human verification"
     )
     parser.add_argument("--input", type=str, default=None,
                         help="Path to _combined.json (default: "
@@ -556,7 +550,7 @@ def main():
     args = parser.parse_args()
 
     print("=" * 70)
-    print("  TOC-Bench Step 5a v2: Export for Human Verification")
+    print("  TOC-Bench Step 5a: Export for Human Verification")
     if args.subset_label:
         print(f"  Subset: {args.subset_label}")
     print("=" * 70)
@@ -579,9 +573,7 @@ def main():
     items = data.get("qa_items", [])
     print(f"  Loaded {len(items):,} passed QA items from {input_path.name}")
 
-    # Filter out dims that are marked deprecated in config. These dims are
-    # preserved in the config for historical / negative-result reasons but
-    # should not appear in the final benchmark.
+    # Skip dimensions explicitly excluded by the configuration.
     deprecated_dims = {
         name for name, cfg in DIMENSIONS.items() if cfg.get("deprecated")
     }
@@ -624,8 +616,7 @@ def main():
     # Build outputs
     clean_items = [clean_item(it) for it in items]
 
-    # Version string includes subset label so downstream tooling and
-    # annotators can tell exported subsets apart.
+    # Identify the selected subset in the output metadata.
     version_str = "v2-pre-human-verification"
     if args.subset_label:
         version_str = f"{version_str}-{args.subset_label}"

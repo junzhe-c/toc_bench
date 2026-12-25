@@ -4,8 +4,7 @@ TOC-Bench Filter Diagnostic
 ============================
 Inspect candidate labels, model predictions and pass rates by dimension,
 tier and probe. The report reads Step 3c candidates and Step 4 probe logs.
-Some printed headings quote a historical run. Use the counts calculated
-from the supplied files and check which probes were enabled for each task.
+Interpret the counts for each dimension according to its enabled probes.
 
 Usage:
     python scripts/diagnose_filter_results.py
@@ -90,7 +89,7 @@ def section_tier_pipeline(items_3c, layer_items):
     print("\n" + "=" * 72)
     print("  SECTION 1: Tier distribution across pipeline stages")
     print("=" * 72)
-    print("  Reveals where the tier2 imbalance originated.\n")
+    print("  Compare the share of each tier before and after filtering.\n")
 
     # Stage A: step3c output (pre-filter)
     c_3c_tier = Counter(it.get("tier", "?") for it in items_3c.values())
@@ -167,9 +166,9 @@ def section_tier_pipeline(items_3c, layer_items):
 
 
 def section_layer_kill_attribution(layer_items, items_3c):
-    """For each dim, how many items did each layer kill?"""
+    """Count independent probe failures for each dimension."""
     print("\n" + "=" * 72)
-    print("  SECTION 2: Per-dim layer kill attribution")
+    print("  SECTION 2: Probe failures by dimension")
     print("=" * 72)
     print("  For each dim: how many items did each layer fail (independently)?")
     print("  Sum may exceed total fails because layers are not disjoint.\n")
@@ -209,13 +208,11 @@ def section_layer_kill_attribution(layer_items, items_3c):
 
 
 def section_numerical_prediction_diagnosis(layer_items, items_3c):
-    """For event_count items: what does Qwen actually predict at each layer?"""
+    """Summarize count predictions by probe and reference answer."""
     print("\n" + "=" * 72)
     print("  SECTION 3: Numerical (event_count) prediction diagnosis")
     print("=" * 72)
-    print("  Breaks down Qwen's actual predictions per layer per correct_answer.")
-    print("  A dim with systematic prediction bias (e.g. always '5 or more')")
-    print("  is likely being filtered by world-prior rather than real leakage.\n")
+    print("  Predictions grouped by probe and reference count.\n")
 
     layer1 = layer_items.get("text_only", {})
     layer2 = layer_items.get("single_frame", {})
@@ -283,7 +280,7 @@ def section_numerical_prediction_diagnosis(layer_items, items_3c):
 def section_reappear_identity_diagnosis(layer_items, items_3c):
     """Inspect ReID candidates and their recorded probe outcomes."""
     print("\n" + "=" * 72)
-    print("  SECTION 4: reappear_identity diagnosis (0/37 survival)")
+    print("  SECTION 4: Reappearance identity")
     print("=" * 72)
 
     rid_ids = [qid for qid, it in items_3c.items()
@@ -332,7 +329,7 @@ def section_reappear_identity_diagnosis(layer_items, items_3c):
 def section_relative_spatial_change_diagnosis(layer_items, items_3c):
     """Summarize relative spatial change candidates by probe."""
     print("\n" + "=" * 72)
-    print("  SECTION 5: relative_spatial_change diagnosis (10.6% survival)")
+    print("  SECTION 5: Relative spatial change")
     print("=" * 72)
 
     rsc_ids = [qid for qid, it in items_3c.items()

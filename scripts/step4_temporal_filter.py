@@ -22,14 +22,14 @@ Ordered and shuffled frames
     Statement pairs require three correct trials in each condition.
     Other eligible formats use one trial per condition.
 
-Supports four QA formats from step 3c (v2 naming):
+Question formats from Step 3c:
     mcq_4          — 4-way multiple choice (A/B/C/D)
     sp             — contrastive statement pair (A/B)
     ordering_3/4   — event ordering (sort 3 or 4 events chronologically)
     numerical      — open numerical answer ("2" / "3" / "4" / "5 or more")
 
-All prompts read the polished_* fields written by step 3c v2 when present,
-falling back to the raw question/option/statement fields otherwise.
+Prompts use the polished_* fields from Step 3c when available and
+fall back to the raw question, options and statements.
 
 An exempt probe records a pass without inference. Visual probes also
 record a pass with a separate note when no frames are available.
@@ -181,7 +181,7 @@ NUMERICAL_TEXT_PROMPT = (
 
 
 # ============================================================
-# Polished-field readers (v2: step3c writes polished_* alongside originals)
+# Read polished question text with a fallback to the template fields.
 # ============================================================
 
 def _pq(item):
@@ -256,7 +256,7 @@ def layer_applies_to_item(layer_name, item):
 def build_prompt(item, text_only=False):
     """
     Build the appropriate prompt string for this item's format.
-    Reads polished_* fields (from step3c v2) with fallback to raw fields.
+    Read the polished_* fields when present and fall back to raw fields.
     Returns (prompt_text, valid_answers).
       valid_answers: set of acceptable answer strings, or a sentinel
       "NUMERICAL" marking open-ended numeric output.
@@ -750,26 +750,14 @@ def _atomic_write_json(path, payload):
 
 def make_checkpoint_fn(shard_file, layer, layer_desc, done_items,
                        prev_in_shard, result_key):
-    """Return a callable that writes the current state of the shard to
-    disk atomically. The callable takes one argument: the list of newly
-    completed results from this run.
+    """Build an atomic checkpoint writer for one shard.
 
-    Shard-file contents = done_items (from earlier runs / shards)
-                        + prev_in_shard (pre-existing results in THIS shard file)
-                        + current_new_results (this run, so far)
-
-    Dedup is by qa_id with "new wins" semantics so that a re-computed
-    item updates the shard record.
+    Merge this shard's saved records with the results supplied by the caller.
+    A repeated question ID takes the most recent result.
     """
     def checkpoint(current_new_results):
-        # Union everything into one dict keyed by qa_id
         merged = {}
-        # Done items from OTHER shards / previous runs shouldn't land in THIS
-        # shard file (they live in their own files and will be de-duped at
-        # _merge_all time). But writing them here doesn't hurt either — it
-        # just makes the per-shard files denser. We intentionally do NOT
-        # include done_items: keep each shard file representing the work
-        # THIS shard did, for easier debugging.
+        # Other shards contribute their records during the final merge.
         for it in prev_in_shard.values():
             merged[it.get("qa_id")] = it
         for it in current_new_results:
@@ -1350,7 +1338,7 @@ def combine_layers(filter_dir):
         for layer, cnt in fail_reasons.most_common():
             print(f"    {layer:<20s}  {cnt:>6,d}")
 
-    # Per-tier survival (v2: tier1 = O+T, tier2 = O+T+C, tier3 = O+T+C×2)
+    # Pass rates by tier
     print(f"\n  Survival by tier:")
     all_tier = Counter(all_items[qid].get("tier", "?")
                        for qid in item_results)
@@ -1409,12 +1397,7 @@ def combine_layers(filter_dir):
 # ============================================================
 
 def _collect_existing_results(layer, filter_dir):
-    """
-    Scan the filter directory for ALL result files of this layer
-    (both the final file and any shard files) and collect completed
-    qa_id → item mappings. This means results from ANY previous
-    shard configuration are recognized.
-    """
+    """Index completed questions across the final file and all shards for this layer."""
     layer_cfg = LAYER_CONFIGS[layer]
     result_key = f"layer{list(LAYER_CONFIGS.keys()).index(layer)+1}_result"
     base_name = layer_cfg["output_file"].replace(".json", "")
@@ -1566,7 +1549,7 @@ def main():
         _merge_all(layer, FILTER_DIR, all_items)
         return
 
-    # ---- Collect ALL existing results (from any previous shard config) ----
+    # Collect completed questions across shards.
     if args.overwrite:
         existing_results = {}
         result_key = f"layer{list(LAYER_CONFIGS.keys()).index(layer)+1}_result"
@@ -1578,7 +1561,7 @@ def main():
             print(f"  Found {len(existing_results):,} completed items "
                   f"across all shard files")
 
-    # ---- Split into done vs todo ----
+    # Identify pending questions.
     done_items = []
     todo_items = []
     for it in all_items:
@@ -1596,7 +1579,7 @@ def main():
               f"or --overwrite to rerun.")
         return
 
-    # ---- Shard the TODO items (not the full list!) ----
+    # Split only pending questions across workers.
     if args.num_shards > 1:
         total_todo = len(todo_items)
         shard_size = (total_todo + args.num_shards - 1) // args.num_shards
@@ -1629,8 +1612,7 @@ def main():
     else:
         shard_file = FILTER_DIR / layer_cfg["output_file"]
 
-    # If shard file already has results from previous runs, load them so
-    # checkpoint writes preserve them too
+    # Preserve completed records from this shard when writing a checkpoint.
     prev_in_shard = {}
     if shard_file.exists() and not args.overwrite:
         try:
@@ -1650,7 +1632,7 @@ def main():
             shard_file=shard_file,
             layer=layer,
             layer_desc=layer_cfg["description"],
-            done_items=done_items,  # kept for signature compat; not used inside
+            done_items=done_items,
             prev_in_shard=prev_in_shard,
             result_key=result_key,
         )
@@ -1691,9 +1673,9 @@ def main():
     # This is a safety net — if the last checkpoint was <checkpoint_every items
     # ago, some results may not be on disk yet.
 
-    # Merge: previous shard results + new results
+    # Merge results by question ID.
     new_by_id = {it["qa_id"]: it for it in new_results}
-    prev_in_shard.update(new_by_id)  # new overwrites old for same qa_id
+    prev_in_shard.update(new_by_id)
     shard_items = list(prev_in_shard.values())
 
     n_passed = sum(1 for it in shard_items

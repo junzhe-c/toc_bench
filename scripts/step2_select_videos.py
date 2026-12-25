@@ -48,7 +48,7 @@ from configs.config import ROOT, FILTERED_DIR
 # Each slot defines a phenomenon the benchmark must evaluate.
 # A video can satisfy multiple slots simultaneously.
 PHENOMENON_SLOTS = {
-    # ========== v1 slots (legacy, retained for backward compat) ==========
+    # Event coverage
     "occlusion_reappear": {
         "description": "Object fully occluded then reappears",
         "profile_key": "occlusion_reappear",
@@ -92,7 +92,7 @@ PHENOMENON_SLOTS = {
         "weight": 1.2,        # bonus: compound videos are most valuable
     },
 
-    # ========== v2 slots (new) — support Tier 2/3 feasibility ==========
+    # Feasibility of Tier 2 and Tier 3 questions
     "v2_reappear_identity": {
         "description": "Has sibling-based reappear identity question candidate (T2.3)",
         "profile_key": "has_reappear_identity_candidate",
@@ -285,7 +285,7 @@ def select_videos(candidates, total_target=1000, seed=42):
         selected_ids.add(best_video["video_id"])
         remaining.pop(best_idx)
 
-        # Update counters
+        # Accumulate coverage for the selected clip.
         profile = best_video.get("phenomenon_profile", {})
         for slot_name, slot_cfg in PHENOMENON_SLOTS.items():
             if profile.get(slot_cfg["profile_key"], False):
@@ -312,7 +312,7 @@ def select_videos(candidates, total_target=1000, seed=42):
             selected.append(v)
             selected_ids.add(v["video_id"])
 
-            # Update counters for reporting
+            # Count the selected clips for the summary.
             profile = v.get("phenomenon_profile", {})
             for slot_name, slot_cfg in PHENOMENON_SLOTS.items():
                 if profile.get(slot_cfg["profile_key"], False):
@@ -571,8 +571,7 @@ def main():
     )
     if has_profile == 0:
         print("  [ERROR] No phenomenon_profile found in filtered_videos.json.")
-        print("  Please re-run step1c with the updated version to generate")
-        print("  phenomenon profiles.")
+        print("  Run step1c_detect_events.py to generate phenomenon profiles.")
         sys.exit(1)
     if has_profile < len(candidates):
         print(f"  [WARN] {len(candidates) - has_profile} videos missing"

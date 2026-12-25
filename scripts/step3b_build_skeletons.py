@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-TOC-Bench Step 3b v2: Skeleton Builder with Hallucination Injection
+TOC-Bench Step 3b: Question Templates and Premise Variants
 =====================================================================
 Reads reasoning_units/<vid>.json and materializes them into QA skeletons
 (one skeleton = one fully-specified question with options, correct answer,
@@ -252,10 +252,7 @@ def none_of_above_distractor_text_event(real_subject_label, event_verb_phrase):
 
 
 def _strip_leading_the(s):
-    """Remove a leading 'the ' prefix (case-insensitive). Does NOT treat
-    'the ' as a character set — fixes str.lstrip('the ') bug that eats any
-    combination of t/h/e/space.
-    """
+    """Remove a leading definite article, ignoring case."""
     s = (s or "").strip()
     if s.lower().startswith("the "):
         return s[4:].strip()
@@ -752,9 +749,7 @@ def _apply_variant_a(sk, unit, rng, video_existing_labels, hallu_resources):
 
     # Rewrite question: replace real subject with fake subject
     sk["question"] = sk["question"].replace(real_subject_label, fake_subject, 1)
-    # For conditional_state, the question has TWO subjects (A and B). We only
-    # replace A. We could instead hallucinate B, but for simplicity (and to
-    # keep answer coherent) we only do A.
+    # For conditional state, vary the trigger object and keep the target fixed.
 
     # Replace correct answer
     correct_text = hallucinated_subject_option_text(fake_subject)
@@ -1087,7 +1082,7 @@ def main():
 
     # Print report
     print("\n" + "=" * 60)
-    print("  Skeleton Generation Summary (v2)")
+    print("  Skeleton Generation Summary")
     print("=" * 60)
     print(f"  Total skeletons:   {summary['total_skeletons']:,}")
     print(f"  Videos covered:    {summary['videos_covered']:,}")

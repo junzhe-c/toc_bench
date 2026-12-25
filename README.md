@@ -1,253 +1,149 @@
-# TOC-Bench: Benchmark Construction & Evaluation
+# TOC-Bench
 
-This repository distributes the TOC-Bench questions, evaluation tools and construction scripts.
+**Diagnosing Temporal Object Consistency in Video Large Language Models**
 
-**Evaluating a model?** Use [`answer_final.json`](answer_final.json) directly with the [evaluation tools](#6-evaluation). The file contains 2,323 reviewed questions over 1,951 videos.
+[Questions and answers](answer_final.json) · [Videos on Hugging Face](https://huggingface.co/datasets/anonymous-video-benchmark/toc_bench) · [Quick start](#quick-start) · [Evaluation](#evaluation) · [Benchmark construction](#benchmark-construction)
 
-**Ordering correction.** [Commit d2fdb41](https://github.com/junzhe-c/toc_bench/commit/d2fdb41bd7a8c787b2f6ce8b3ea2bb27d9a03458) restored the missing event D in two four-event references. The questions and event labels are unchanged. Existing predictions for these questions can be rescored.
+TOC-Bench tests whether video language models can follow the same object over time. For example, if a hand hides an object twice, the model must distinguish its first appearance from its two returns. Other questions ask which of two objects disappears first or what one object is doing when another reappears.
 
-| Question ID | Previous reference | Corrected reference |
-| --- | --- | --- |
-| `7d73a701e7a6` | A, B, C | A, B, C, D |
-| `e258822dd00a` | C, A, B | D, C, A, B |
+The benchmark contains **2,323 human-verified questions about 1,951 videos** from Charades, Perception Test, MOSE and OVIS. It covers ten diagnostic dimensions across four task formats.
 
-The field `repair_summary.a3_kept_invalid_qa_ids` records what the earlier export retained for review. The scorer reads each item's `correct_order`. All 105 ordering keys now contain a complete permutation.
+| Task format | Questions | Answer |
+| --- | ---: | --- |
+| Multiple choice | 1,355 | One of A, B, C or D |
+| Statement pair | 563 | A or B |
+| Event count | 300 | `2`, `3`, `4` or `5 or more` |
+| Event ordering | 105 | Three or four event labels in chronological order |
 
----
+## Quick start
 
-## 1. Repository layout
-
-| Path (relative to `<PROJECT_ROOT>`) | Role |
-|--------------------------------------|------|
-| `answer_final.json` | Released questions, answer keys and metadata for evaluation. |
-| `configs/config.py` | Paths, data sources, tracking settings, dimensions, format definitions and filter exemptions. Individual stages also define their own defaults. |
-| `scripts/` | Executable stages of the benchmark construction pipeline (numbered steps and utilities). |
-| `eval_runner.py` | Runs models on a released benchmark JSON and writes **JSONL** predictions (resumable). |
-| `answer_extractor.py` | Deterministic post-processing: maps free-form model text to structured answers per format. |
-| `compute_metrics.py` | Aggregates accuracy, tier-weighted metrics, hallucination-related breakdowns, and **invalid extraction rate**. |
-| `data_repair.py` | Label normalization, option balancing and ordering checks for a new export. |
-
-Auxiliary scripts under `scripts/` (e.g., diagnostics, duplicate-label repair, referring-expression helpers) support QA quality control and analysis; they are optional for the main linear pipeline.
-
----
-
-## 2. Environment
-
-### 2.1 Python
-
-Use an isolated Python 3.12 environment on Linux with a CUDA-capable GPU for model inference.
+From the repository root, run the random baseline and score its predictions. This example uses Python's standard library and runs without a GPU, model weights or videos.
 
 ```bash
-cd <PROJECT_ROOT>
-python -m venv <VENV_DIR>
-source <VENV_DIR>/bin/activate   # or equivalent on your OS
-pip install -r requirements.txt
+python eval_runner.py --bench answer_final.json --model random --seed 42 --out preds_random.jsonl
+python compute_metrics.py --bench answer_final.json --preds preds_random.jsonl --save-summary summary.json
 ```
 
-**Tracking.** Request access to the [SAM 3 checkpoint](https://huggingface.co/facebook/sam3) and authenticate with `hf auth login` before running Step 1b. If SAM 3 fails to import, the command exits with an error. Use `--mock` only for tests in a separate `TOC_BENCH_ROOT` directory. This flag skips model loading and generates synthetic tracks.
+For model evaluation, use [`answer_final.json`](answer_final.json) and the [benchmark videos](https://huggingface.co/datasets/anonymous-video-benchmark/toc_bench). The construction pipeline is optional.
 
-**Evaluation** typically needs:
+## Evaluation
 
-- `torch`, `transformers`, `accelerate`, `Pillow`, and (for API models) `openai` / vendor SDKs as applicable.
-- The optional Video-ChatGPT adapter imports the [original source tree](https://github.com/mbzuai-oryx/Video-ChatGPT). Set `VIDEO_CHATGPT_REPO` to its checkout directory and `VIDEO_CHATGPT_BASE_MODEL` to the base model path. FlashAttention is optional for LLaVA-Video.
-- For **local OpenAI-compatible servers** (e.g., vLLM), install the server stack separately; `eval_runner.py` only issues HTTP requests to `<BASE_URL>`.
+### Environment
 
-### 2.2 Global data root
-
-Pipeline scripts resolve storage via the environment variable:
-
-- **`TOC_BENCH_ROOT`** — base directory under which `videos/`, `tracks/`, `events/`, `filtered/`, `qa/`, etc. are created (see `configs/config.py`).
-
-If unset, a default relative path defined in `configs/config.py` is used; **set `TOC_BENCH_ROOT` explicitly** on shared clusters to avoid writing under the repository tree.
-
-### 2.3 Released benchmark videos (download)
-
-Evaluation and any step that reads raw clips expect a local **video root** (see §6.1, `--videos-root` in `eval_runner.py`). For the **released TOC-Bench media**, download from Hugging Face Datasets:
-
-**[anonymous-video-benchmark/toc_bench](https://huggingface.co/datasets/anonymous-video-benchmark/toc_bench)**
-
-Use the `datasets` library, `huggingface-cli download`, or the dataset’s **Files** tab; then point `<VIDEO_ROOT>` / your symlink `videos/` at the directory layout that matches your `video_id` paths (or use a `--video-registry` JSON if paths are non-standard).
-
-### 2.4 Model weights & Hugging Face cache
-
-Set a **single** Hugging Face home (example placeholder):
+The [full environment](requirements.txt) targets Linux, Python 3.12 and CUDA for local model inference and benchmark construction.
 
 ```bash
-export HF_HOME=<HF_CACHE_ROOT>
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+export HF_HOME="$HOME/.cache/huggingface"
 ```
 
-Avoid mixing legacy variables (e.g., `TRANSFORMERS_CACHE` pointing elsewhere) with `HF_HOME`, or you may observe redundant downloads. The evaluation entrypoint normalizes some legacy variables when invoked; keeping shell configuration consistent is still best practice.
+### Data
 
-### 2.5 API keys (evaluation only)
+Each record in `answer_final.json` has a unique `qa_id`, a `video_id`, the question, its format and task metadata. Choice and count questions use `correct_answer`. Ordering questions use `correct_order`, with `ordering_3` and `ordering_4` indicating the sequence length.
 
-Closed-weight or hosted models expect credentials via **environment variables** named in each model entry inside `eval_runner.py` (e.g., `<OPENAI_API_KEY>`, `<ANTHROPIC_API_KEY>`, `<GOOGLE_API_KEY>`, or provider-specific keys). Do not commit secrets; inject them at runtime.
+Download the [videos](https://huggingface.co/datasets/anonymous-video-benchmark/toc_bench) and point `--videos-root` at the directory containing the clips. The runner accepts files named after their video IDs, such as `charades_HZ3AM.mp4`, and source subdirectories such as `charades/HZ3AM.mp4`.
 
----
+For other layouts, pass `--video-registry video_registry.json`. The registry maps each video ID to a path and a format, either `video_file` or `jpeg_folder`.
 
-## 3. Configuration (`configs/config.py`)
+```json
+{
+  "charades_HZ3AM": {
+    "path": "/data/videos/charades_HZ3AM.mp4",
+    "format": "video_file"
+  }
+}
+```
 
-`configs/config.py` centralizes:
+### Run a video model
 
-1. **Directory layout** — all intermediate and final artifact roots under `TOC_BENCH_ROOT`.
-2. **`DATA_SOURCES`** — per-source acquisition policy (auto-download vs. manual), target counts, and file conventions.
-3. **`VLM_CONFIG`** — parameters for optional VLM-guided object listing (model id/path, device, frame budget, prompts).
-4. **`SAM3_CONFIG` / `SAM3_POSTPROC_CONFIG`** — tracker behavior and post-hoc instance repair / confidence scoring.
-5. **`EVENT_CONFIG` / `EVENT_STATS_CONFIG`** — event taxonomy and statistics feeding downstream QA preconditions.
-6. **`FILTER_CONFIG`** — minimum structural richness for a clip to proceed.
-7. **`DIMENSIONS` / `FORMATS` / bucket definitions** — 11 candidate dimension builders and four conceptual task formats. The released benchmark retains 10 diagnostic dimensions; `occluder_identity` is construction-only. Event ordering is one task format with separate three- and four-event serialization labels in the released JSON.
-8. **Filtering and wording constraints** — probe exemptions and protected wording for candidate generation.
-
-Tuning the benchmark **without** editing step logic is usually done by editing this file and re-running the affected downstream stages.
-
----
-
-## 4. Benchmark construction pipeline (`scripts/`)
-
-The pipeline is **modular**: later steps assume earlier artifacts exist under the paths declared in `configs/config.py`. Typical order:
-
-### Step 1a — Ingest raw media (`step1a_download_videos.py`)
-
-- Pulls or unpacks videos per `DATA_SOURCES`.
-- Some sources support automatic download; others require manual placement into the configured subdirectory.
-
-### Step 1b — Track objects (`step1b_track_objects.py`)
-
-- **Phase A:** optional VLM pass over sampled frames to propose object noun phrases (configured in `VLM_CONFIG`).
-- **Phase B:** text-prompted dense tracking (SAM family, configured in `SAM3_CONFIG`).
-
-### Step 1b (post) — Stabilize tracks (`step1b_postprocess.py`)
-
-- Merges fragmentary IDs, flags swaps, assigns **per-instance confidence** used to gate identity-critical dimensions downstream.
-
-### Step 1c — Events & coarse filter (`step1c_detect_events.py`)
-
-- Emits structured **event timelines** and per-clip **phenomenon profiles**.
-- Applies `FILTER_CONFIG` thresholds; surviving clips feed Step 2.
-
-### Step 2 — Phenomenon-balanced selection (`step2_select_videos.py`)
-
-- Greedy selection balances event coverage, duration, density and source. Set the requested number of videos with `--total`.
-
-### Step 3a — Reasoning units (`step3a_extract_units.py`)
-
-- One **unit** ≈ one candidate QA anchor (dimension-specific preconditions enforced here).
-
-### Step 3b — Skeletons + controlled distractors (`step3b_build_skeletons.py`)
-
-- Builds questions, proposed answers, distractors and premise variants. Step 3b skips answer balancing for event counting and reappearance identity. It then selects up to six questions per video by default. Questions with a premise variant or a premise distractor are retained even when their number exceeds this cap.
-
-### Step 3c — Surface realization (`step3c_surface_realize.py`)
-
-- Optional LLM rewrite of **surface text** under hard constraints (locked tokens / no semantic drift of keyed fields).
-
-### Step 4 — Temporal necessity filter (`step4_temporal_filter.py`)
-
-- Run text-only, single-frame and ordered-versus-shuffled probes separately before combining the results. Count skips the text-only probe. Reappearance identity goes directly to video review. The single-frame probe shows one frame per model call and can stop early.
-
-### Step 4b — Stratified sampling (`step4b_sample_for_verification.py`)
-
-- Selects candidates for review under per-dimension caps. The file named `toc_bench_verified.json` is the annotation queue. The remaining pool and a subsample of it are saved separately. Use `--dim-targets-json` to change the caps. The `--verified-target` flag only checks their sum.
-
-### Step 5a — Export for human verification (`step5a_export_for_humans.py`)
-
-- Produces a pre-review JSON, an annotation workbook and a media consolidation script. Use `--input` to select the Step 4b sample. The default input is the entire combined pool.
-
-**Representative invocation pattern** (adapt paths and flags per step docstrings):
+This example runs Qwen3-VL-8B locally with 32 frames per video. Set `VIDEO_ROOT` to your video directory.
 
 ```bash
-export TOC_BENCH_ROOT=<BENCH_DATA_ROOT>
-python scripts/step1a_download_videos.py --source <SOURCE_NAME>
-python scripts/step1b_track_objects.py --device <CUDA_DEVICE>
+export VIDEO_ROOT=/path/to/videos
+python eval_runner.py \
+  --bench answer_final.json \
+  --videos-root "$VIDEO_ROOT" \
+  --model qwen3-vl-8b \
+  --frames 32 \
+  --out preds_qwen3_vl_8b_32.jsonl
+```
+
+Use `python eval_runner.py --help` to list model keys and arguments. The [model registry](eval_runner.py) defines the backend, checkpoint, default frame budget and any required credential variable for each model.
+
+- For a local OpenAI-compatible endpoint, start the server at the address configured for that model. Use `--concurrency` to control parallel requests.
+- For hosted models, set the provider credentials in the environment.
+- For [Video-ChatGPT](https://github.com/mbzuai-oryx/Video-ChatGPT), set `VIDEO_CHATGPT_REPO` to the source checkout and `VIDEO_CHATGPT_BASE_MODEL` to the base model path.
+
+The runner writes one JSONL record per question. Each record contains the raw response and the answer parsed by [`answer_extractor.py`](answer_extractor.py). To resume an interrupted run, use the same output path. Use a separate file for each model, prompt and frame budget.
+
+### Score predictions
+
+```bash
+python compute_metrics.py \
+  --bench answer_final.json \
+  --preds preds_qwen3_vl_8b_32.jsonl \
+  --save-summary summary_qwen3_vl_8b_32.json
+```
+
+Pass multiple JSONL files after `--preds` to compare runs. For a full evaluation, check that `n_scored` and `n_total` both equal 2,323.
+
+- **Accuracy** uses exact matches. Event ordering requires the complete sequence in the correct order. Unparseable responses count as incorrect. Missing predictions are reported separately and excluded from the denominator.
+- **Hallucination diagnostic accuracy (HDA)** measures accuracy on 208 subject variants and 285 event variants. The reference answer can describe an event or deny a premise. Questions with only a distractor of this kind are excluded.
+- **Breakdowns** cover task formats, dimensions and tiers. The scorer also reports macro accuracy, tier-weighted accuracy and the invalid extraction rate.
+
+For reproducible comparisons, record the benchmark checksum, model checkpoint, frame budget, seed and package versions alongside the predictions.
+
+## Benchmark construction
+
+The [construction scripts](scripts/) build questions from object tracks and event timelines. [`configs/config.py`](configs/config.py) defines the data sources, tracking parameters, event thresholds, task formats and filtering rules. Set `TOC_BENCH_ROOT` to the directory for media and intermediate files. It defaults to `benchdata/`.
+
+### 1. Prepare videos and track objects
+
+Check the source-specific download instructions in `DATA_SOURCES`. Some datasets require manual placement. For tracking, request access to the [SAM 3 checkpoint](https://huggingface.co/facebook/sam3) and authenticate with `hf auth login`.
+
+```bash
+export TOC_BENCH_ROOT="$PWD/benchdata"
+python scripts/step1a_download_videos.py --source perception_test
+python scripts/step1b_track_objects.py --device cuda:0
 python scripts/step1b_postprocess.py
 python scripts/step1c_detect_events.py
 python scripts/step2_select_videos.py
+```
+
+The tracker uses object descriptions as prompts. Post-processing merges track fragments and estimates instance confidence. The event detector builds timelines, and Step 2 selects clips by event coverage, duration, density and source. Use `--total` to set the selection size. The tracking flag `--mock` generates synthetic tracks for isolated tests.
+
+### 2. Generate questions
+
+Step 3c uses an OpenAI-compatible client. Configure the endpoint and credentials for your chosen model before running it.
+
+```bash
 python scripts/step3a_extract_units.py
 python scripts/step3b_build_skeletons.py
-python scripts/step3c_surface_realize.py --model <REALIZER_MODEL_ID>
+python scripts/step3c_surface_realize.py --model openai/gpt-5.4-mini
+```
+
+Step 3a derives candidate answers from the event records. Step 3b builds question templates, alternatives and premise variants. The default cap is six questions per video, with exceptions for premise variants and premise distractors. Step 3c rewrites the wording and checks protected fields. The generators cover 11 candidate dimensions. The released benchmark uses ten, with `occluder_identity` reserved for construction.
+
+### 3. Filter and verify
+
+```bash
 python scripts/step4_temporal_filter.py --layer text_only
 python scripts/step4_temporal_filter.py --layer single_frame
 python scripts/step4_temporal_filter.py --layer shuffled
 python scripts/step4_temporal_filter.py --combine
 python scripts/step4b_sample_for_verification.py
-python scripts/step5a_export_for_humans.py --input "$TOC_BENCH_ROOT/qa/human_verification_natural/toc_bench_verified.json"
+python scripts/step5a_export_for_humans.py \
+  --input "$TOC_BENCH_ROOT/qa/human_verification_natural/toc_bench_verified.json"
 ```
 
-Intermediate JSON locations follow the directory constants in `configs/config.py` (e.g., `<BENCH_DATA_ROOT>/qa/...`).
+The probes test whether a question can be answered from text alone, a single frame or shuffled frames. Counting skips the text-only probe. Reappearance identity goes directly to video review.
 
----
+Step 4b samples candidates by dimension. Use `--dim-targets-json` to specify per-dimension caps. Step 5a exports the selected review queue as a JSON file and an annotation workbook, along with a script to collect the videos. Without `--input`, it exports the entire combined pool.
 
-## 5. Preparing a new export
-
-For a new dataset, reconcile the review decisions with the candidate records and check the answers against the videos. Then run the repair utility on a copy of the reviewed export.
+After human verification, [`data_repair.py`](data_repair.py) normalizes answer labels, balances option positions and validates event sequences for a custom export.
 
 ```bash
-python data_repair.py --in reviewed.json --out repaired.json --seed 42
+python data_repair.py --in reviewed.json --out benchmark.json --seed 42
 ```
-
-The utility normalizes labels, balances positions and checks ordering keys. Inspect any exceptions in its repair summary. It cannot reconstruct missing events from a video. Skip this stage when evaluating the published `answer_final.json`.
-
----
-
-## 6. Evaluation
-
-### 6.1 Inputs
-
-- **`answer_final.json`** — items with `qa_id`, `format`, `correct_answer` / `correct_order`, `video_id`, and metadata.
-- **`<VIDEO_ROOT>`** — directory tree or symlink layout resolvable to actual media files. **Released benchmark videos** are distributed on Hugging Face: [anonymous-video-benchmark/toc_bench](https://huggingface.co/datasets/anonymous-video-benchmark/toc_bench) (see §2.3).
-- **Optional `<VIDEO_REGISTRY_JSON>`** — maps `video_id` to absolute paths (recommended for frame-folder sources).
-
-### 6.2 Running inference (`eval_runner.py`)
-
-Each model is keyed in `MODEL_REGISTRY` inside `eval_runner.py`. Kinds include:
-
-- **HTTP OpenAI-compatible** video chat (local vLLM or hosted APIs),
-- **Google native video** (Gemini SDK path),
-- **Transformers local** fallbacks for selected architectures,
-- **Logic baselines** (no GPU).
-
-A local baseline can exercise the scoring pipeline without a video download.
-
-```bash
-python eval_runner.py --model random --bench answer_final.json --out preds_random.jsonl
-python compute_metrics.py --bench answer_final.json --preds preds_random.jsonl
-```
-
-For a video model, replace the placeholders below and omit `--video-registry` if unneeded.
-
-```bash
-# Local server must already be listening at <BASE_URL> if using an openai_video model.
-python eval_runner.py \
-  --bench answer_final.json \
-  --videos-root <VIDEO_ROOT> \
-  --video-registry <VIDEO_REGISTRY_JSON> \
-  --model <MODEL_KEY> \
-  --frames <FRAME_COUNT> \
-  --concurrency <N_WORKERS> \
-  --out <PREDICTIONS_JSONL>
-```
-
-**Resuming.** The runner skips existing question IDs. Start a fresh output file when changing the model, questions, prompts or frame budget.
-
-**Frame count:** defaults per model can be overridden with `--frames` (used for ablations such as single-frame baselines).
-
-### 6.3 Scoring (`compute_metrics.py`)
-
-```bash
-python compute_metrics.py \
-  --bench answer_final.json \
-  --preds <PREDICTIONS_JSONL> [<MORE_JSONL> ...] \
-  --save-summary <OPTIONAL_SUMMARY_JSON>
-```
-
-For a full evaluation, check that `n_scored` equals `n_total`. Missing JSONL records are counted separately and excluded from the denominator. A record with an unparseable answer counts as incorrect. Ordering requires a complete, exact permutation.
-
-Hallucination diagnostic accuracy (HDA) measures answer accuracy across the 208 subject variants (`variant_a`) and 285 event variants (`variant_b`). The verified answer can be a description or a denial. Distractor-only items are excluded from HDA. The report also includes macro-by-dimension accuracy, a separate tier-weighted summary and the invalid extraction rate.
-
----
-
-## 7. Reproducibility checklist
-
-1. Fix `TOC_BENCH_ROOT`, `HF_HOME`, API key env vars, and CUDA device indices for your machine.
-2. Pin **package versions** (transformers / vLLM / segmenter) when reporting numbers; several model-specific loaders are sensitive to minor version skew.
-3. Record **seeds** passed to stochastic stages (`step4b_sample_for_verification.py`, `data_repair.py`, and any LLM-based realization).
-4. Archive the exact benchmark JSON, its commit or checksum, and the prediction files used to compute each result.

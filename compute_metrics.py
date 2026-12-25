@@ -307,7 +307,7 @@ def print_per_format_table(results):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bench", required=True,
-                    help="path to toc_bench_clean_v2.json")
+                    help="Path to the benchmark JSON, e.g. answer_final.json")
     ap.add_argument("--preds", nargs="+", required=True,
                     help="One or more prediction JSONL files (one per model)")
     ap.add_argument("--save-summary", default=None,

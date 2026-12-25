@@ -43,12 +43,7 @@ from answer_extractor import extract
 
 
 def _normalize_hf_cache_env() -> None:
-    """Single cache root: HF_HOME/hub for huggingface_hub and transformers.
-
-    Shell templates often set TRANSFORMERS_CACHE to .../huggingface/hub while
-    `hf download` uses another HF_HOME, which re-downloads weights. Drop legacy
-    overrides so both use HF_HOME (default /root/autodl-tmp/cache on this bench).
-    """
+    """Use HF_HOME for both model downloads and Transformers inference."""
     default_home = "/root/autodl-tmp/cache"
     raw = os.environ.get("HF_HOME", default_home)
     home = os.path.expandvars(os.path.expanduser(str(raw).rstrip("/\\")))
@@ -179,13 +174,7 @@ MODEL_REGISTRY = {
         "model_id": "Qwen/Qwen3-VL-8B-Instruct",
         "frames_default": 32,
         "category": "open_generalist",
-        "note": (
-            "Local weights. Direct HF transformers (not vLLM): vLLM v0.20.0 "
-            "has a known deepstack-token off-by-one bug with Qwen3-VL "
-            "(`Requested more deepstack tokens than available in buffer`). "
-            "Transformers inference avoids this. "
-            "Cross-generation comparison vs Qwen2.5-VL-7B."
-        ),
+        "note": "Uses the Transformers processor for multi-frame inputs.",
     },
 
     # =========================================================================
@@ -198,10 +187,8 @@ MODEL_REGISTRY = {
         "category": "reasoning",
         "is_thinking": True,
         "note": (
-            "Independent weights from Qwen3-VL-8B-Instruct (~16GB, separate "
-            "download). Outputs <think>...</think> CoT followed by answer. "
-            "We strip the thinking block before answer extraction. "
-            "max_new_tokens auto-bumped to 4096 for reasoning trace."
+            "Uses a separate thinking checkpoint. The parser extracts the "
+            "answer after the closing </think> tag."
         ),
     },
     "video-r1-7b": {
@@ -240,24 +227,14 @@ MODEL_REGISTRY = {
         "model_id": "OpenGVLab/InternVL3-78B-hf",
         "frames_default": 32,
         "category": "open_generalist",
-        "note": (
-            "Use the -hf variant (HF-team-maintained transformers wrapper). "
-            "vLLM serve breaks with the non-hf variant due to chat-template "
-            "issues with multi-image content lists. The -hf variant uses "
-            "standard AutoModelForImageTextToText."
-        ),
+        "note": "The -hf checkpoint uses AutoModelForImageTextToText.",
     },
     "internvl3-8b": {
         "kind": "hf_video",
         "model_id": "OpenGVLab/InternVL3-8B",
         "frames_default": 32,
         "category": "open_generalist",
-        "note": (
-            "Native (non-hf) variant. Uses InternVL's custom model.chat() API. "
-            "Auto-dispatched to _load_internvl3_native based on missing -hf "
-            "suffix. If you want HF-standard transformers loading, switch "
-            "model_id to 'OpenGVLab/InternVL3-8B'."
-        ),
+        "note": "The native checkpoint uses the InternVL model.chat() API.",
     },
     "minicpm-v-2.6": {
         "kind": "openai_video",
@@ -297,26 +274,18 @@ MODEL_REGISTRY = {
         "model_id": "DAMO-NLP-SG/VideoLLaMA3-7B",
         "frames_default": 32,
         "category": "open_video_specialist",
-        "note": (
-            "DAMO-NLP-SG/VideoLLaMA3-7B. Uses custom modeling code "
-            "(trust_remote_code=True). vLLM does not support its custom "
-            "config / vision tokens. transformers-only."
-        ),
+        "note": "The Transformers loader uses custom model code with trust_remote_code=True.",
     },
 
     # =========================================================================
-    # Earlier video models
+    # Video-LLaVA and Video-ChatGPT
     # =========================================================================
     "video-llava-7b": {
         "kind": "hf_video",
         "model_id": "LanguageBind/Video-LLaVA-7B-hf",
         "frames_default": 8,
         "category": "classic_baseline",
-        "note": (
-            "2023 baseline, 8-frame native sampling. Uses standard HF "
-            "VideoLlavaForConditionalGeneration. vLLM does not support "
-            "this old architecture; transformers-only."
-        ),
+        "note": "VideoLlavaForConditionalGeneration uses eight frames.",
     },
     "video-chatgpt-7b": {
         "kind": "hf_video",
@@ -324,10 +293,8 @@ MODEL_REGISTRY = {
         "frames_default": 100,  # Video-ChatGPT samples 100 frames natively
         "category": "classic_baseline",
         "note": (
-            "2023 baseline. Requires the original repo: "
-            "git clone https://github.com/mbzuai-oryx/Video-ChatGPT.git && "
-            "cd Video-ChatGPT && pip install -e . "
-            "Recommend a separate conda env (old dependency stack)."
+            "Set VIDEO_CHATGPT_REPO to the Video-ChatGPT checkout and "
+            "VIDEO_CHATGPT_BASE_MODEL to the base model path."
         ),
     },
 
@@ -578,7 +545,7 @@ def _norm_text(s):
 
 
 def _extract_with_item_fallback(raw, item):
-    """Primary extractor + context-aware fallback for verbose legacy outputs."""
+    """Use the question context when a verbose response needs additional parsing."""
     fmt = item["format"]
     ans = extract(raw, fmt)
     if ans is not None:
@@ -880,20 +847,13 @@ def call_hf_video(cfg, item, frames_b64, max_tokens):
 
 
 # ---- Per-model HF loaders ----
-# These are placeholder skeletons. Each is filled in by the user (or by
-# Claude on demand) when vLLM serve for that model fails. The structure
-# is the same: load model + processor, return dict with `infer_fn`.
+# Each loader returns an inference callable bound to its model and processor.
 
 def _load_qwen3_vl(model_id):
     """Loader for Qwen3-VL (any variant, including local paths).
 
-    Uses HF transformers directly. Qwen3-VL has a custom processor that
-    handles image patching + temporal alignment. We pass frames as PIL
-    Images via the chat-template messages format.
-
-    Why this is a fallback: vLLM v0.20.0 has known deepstack token
-    off-by-one issues with Qwen3-VL (`Requested more deepstack tokens
-    than available in buffer`). Transformers inference avoids this.
+    The Transformers processor handles image patches and temporal
+    alignment for the frames supplied through the chat template.
     """
     try:
         import torch
@@ -1198,8 +1158,7 @@ def _load_internvl3_native(model_id):
     transform = _internvl_build_transform(input_size=448)
 
     def infer_fn(item, frames_b64, max_tokens):
-        # Decode frames and tile each one (max_num=1 means no sub-tiling
-        # for video frames, since we already have 32 frames)
+        # Use a single image tile for each sampled frame.
         pixel_values_list = []
         num_patches_list = []
         for b64 in frames_b64:
@@ -1376,9 +1335,6 @@ def _load_videollama3(model_id):
     VideoLLaMA3 ships custom modeling code (trust_remote_code=True needed).
     Uses AutoModelForCausalLM + AutoProcessor; processor handles the
     chat template + multi-image tokenization.
-
-    Why this is a fallback: vLLM does not support VideoLLaMA3's custom
-    config / modeling layers as of v0.20.0.
     """
     try:
         import torch
@@ -1394,10 +1350,8 @@ def _load_videollama3(model_id):
         raise RuntimeError("Install: pip install pillow")
 
     print(f"  [HF] Loading VideoLLaMA3 from {model_id}...")
-    # Compatibility shim:
-    # Some VideoLLaMA3 remote-code revisions import `VideoInput` from
-    # transformers.image_utils, but certain transformers releases don't expose
-    # this alias. It's only used for typing, so define a fallback when absent.
+    # The model imports VideoInput for type annotations. Provide the alias
+    # when it is absent from transformers.image_utils.
     if not hasattr(hf_image_utils, "VideoInput"):
         hf_image_utils.VideoInput = Any
     processor = AutoProcessor.from_pretrained(model_id, trust_remote_code=True)
@@ -1614,7 +1568,7 @@ def _load_video_chatgpt(model_id):
     model.eval()
     vision_tower.eval()
 
-    # Some old LLaMA tokenizers do not define pad_token.
+    # Supply a padding token when the tokenizer does not define one.
     if getattr(tokenizer, "pad_token", None) is None:
         tokenizer.pad_token = tokenizer.eos_token
 
@@ -1681,10 +1635,7 @@ def _load_video_chatgpt(model_id):
             ]
             pil_frames = [pil_frames[i] for i in indices]
 
-        # Force same RGB size before batching.
-        # This avoids:
-        #   ValueError: Unable to create tensor, you should probably activate padding...
-        # in old CLIP/LLaVA image processors.
+        # CLIP batches require RGB frames with matching dimensions.
         pil_frames = [
             img.convert("RGB").resize((224, 224), Image.BICUBIC)
             for img in pil_frames
@@ -1964,7 +1915,7 @@ def process_item(item, cfg, n_frames, videos_root, rng_state, registry=None):
         else:
             raise ValueError(f"Unknown kind: {cfg['kind']}")
 
-        # Keep benchmark behavior unchanged for all models except Video-ChatGPT.
+        # Video-ChatGPT responses can require item-specific parsing.
         if cfg.get("_name") == "video-chatgpt-7b":
             extracted = _extract_with_item_fallback(raw, item)
         else:
@@ -1993,7 +1944,7 @@ def process_item(item, cfg, n_frames, videos_root, rng_state, registry=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bench", required=True, help="path to toc_bench_clean_v2.json")
+    ap.add_argument("--bench", required=True, help="Path to the benchmark JSON, e.g. answer_final.json")
     ap.add_argument("--model", required=True, choices=list(MODEL_REGISTRY.keys()))
     ap.add_argument("--videos-root", default=None,
                     help="Root dir for video files (required for non-logic models)")
@@ -2010,10 +1961,8 @@ def main():
                     help="Process only first N items (for testing)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--strict-numerical", action="store_true",
-                    help="Force numerical answers to one of [2,3,4,'5 or more'] "
-                         "via vLLM guided_choice. Use only for the appendix run; "
-                         "main run should leave this OFF to expose model's true "
-                         "out-of-space failure mode.")
+                    help="Restrict numerical answers to 2, 3, 4 or '5 or more' "
+                         "using vLLM guided_choice.")
     args = ap.parse_args()
 
     cfg = dict(MODEL_REGISTRY[args.model])
@@ -2068,8 +2017,7 @@ def main():
 
     items_todo = [it for it in items if it["qa_id"] not in done_qa_ids]
 
-    # Per-thread RNG (logic adapters use it; one shared RNG is fine since
-    # we run logic in 1 thread — but we keep it thread-local anyway)
+    # Logic baselines consume one seeded RNG in question order.
     rng_state = random.Random(args.seed)
 
     # Open output in append mode

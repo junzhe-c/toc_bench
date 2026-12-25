@@ -144,7 +144,7 @@ VLM_CONFIG = {
 
 
 # =============================================================================
-# 4. SAM 3.1 Tracking Parameters (v2: added post-processing config)
+# 4. SAM 3 tracking and track post-processing
 # =============================================================================
 SAM3_CONFIG = {
     "confidence_threshold": 0.3,
@@ -214,7 +214,6 @@ SAM3_POSTPROC_CONFIG = {
     # --- Logging ---
     "save_repair_log": True,
     # Save per-video repair operations to tracks_dir/repair_log/<video_id>.json
-    # Useful for debugging and for reporting stats in the paper
 }
 
 
@@ -324,7 +323,7 @@ DIMENSIONS = {
         "c_critical": False,
         "allow_multi_event": "bucket_consistent_only",
         # Multi-event allowed if all instances fall in the same duration bucket
-        "notes": "How long does X stay in state Y? — 4-bucket duration (v1-style)."
+        "notes": "How long does X stay in state Y? Choose one of four duration categories."
     },
 
     "relative_spatial_change": {
@@ -421,8 +420,7 @@ DIMENSIONS = {
         "format": "sp",
         "target_ratio": 0.03,
         "c_critical": False,
-        # Weakly touches C but not strongly required; leave in Tier 2 for
-        # now, reclassify if analysis shows otherwise
+        # Distinguish an occlusion from an exit using the last visible frames.
         "notes": "Mechanism: fully blocked vs left the frame."
     },
 }
@@ -483,7 +481,7 @@ DURATION_BUCKETS = {
     "for an extended period":   (5.0, float("inf")),
 }
 
-# Spatial direction buckets — used by relative_spatial_change (NEW, replaces spatial_location)
+# Direction categories for relative_spatial_change
 # Determined by bbox center net displacement from first to last visible frame
 SPATIAL_DIRECTION_OPTIONS = [
     "moves from left to right",
@@ -612,7 +610,7 @@ SKELETON_CONFIG = {
         "reappear_identity",
     ],
 
-    # Retained for compatibility. The current builder does not read these fields.
+    # Step 3b reads only the cap and exemption list above.
     "target_total_qa": 6000,
     "over_generation_multiplier": 2.0,
     "min_skeletons_per_video": 1,
@@ -661,14 +659,12 @@ NUMERICAL_ANSWER_EXTRACTION = {
 
 
 # =============================================================================
-# 14. QA Generation Config (slimmed down from v1, legacy fields removed)
+# 14. QA generation settings
 # =============================================================================
 QA_CONFIG = {
     "model": "gpt-5",
     "max_frames_per_prompt": 12,
     "temperature": 0.7,
-    # Note: no more "task_types" / "hard_negative_types" — each dim is now
-    # self-contained in DIMENSIONS above.
 }
 
 
@@ -750,7 +746,7 @@ def ref_expr_has_forbidden_modifier(ref_expr: str, modifier_types: list) -> bool
 if __name__ == "__main__":
     # Quick self-check: print dim summary
     print("=" * 70)
-    print("TOC-Bench Configuration v2 — Dimension Summary")
+    print("TOC-Bench Configuration — Dimension Summary")
     print("=" * 70)
     for tier in ["tier1", "tier2", "tier3"]:
         dims = get_dims_by_tier(tier)

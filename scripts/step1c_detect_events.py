@@ -17,7 +17,7 @@ Per-object (8):
 Pairwise (1):
   interaction       - two objects' bboxes overlap for sustained period
 
-Changes from original:
+Event records and downstream inputs:
   - Every event carries skeleton-ready metadata:
     temporal_position, spatial_position, timestamp, event_id
   - Interaction events carry mean_iou and per-object spatial positions
@@ -46,7 +46,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from configs.config import (
     ROOT, TRACKS_DIR, EVENTS_DIR, FILTERED_DIR,
     EVENT_CONFIG, FILTER_CONFIG,
-    # v2 additions: bucket definitions, stats config, ref-expr modifiers
     TIME_BUCKETS, DURATION_BUCKETS,
     EVENT_STATS_CONFIG, REF_EXPR_MODIFIERS,
 )
@@ -125,13 +124,7 @@ def classify_temporal_position(frame, total_frames):
 
 
 def classify_spatial_position(bbox, img_width, img_height):
-    """Classify a bbox into a coarse spatial position label.
-
-    NOTE v2: this function is retained for EVENT metadata (useful for
-    debugging / analytics), but it is NO LONGER used by the QA generation
-    pipeline. Spatial_location dim has been replaced by relative_spatial_change.
-    Kept for backward compatibility with existing analysis scripts.
-    """
+    """Map a bounding box center to a coarse position for event metadata."""
     if img_width <= 0 or img_height <= 0:
         return "center"
     cx, cy = bbox_center(bbox)
@@ -233,9 +226,9 @@ def detect_object_events(track, config, img_width, img_height,
     """
     Detect all per-object events for a single track.
 
-    Every event dict now includes skeleton-ready metadata:
+    Event metadata for question generation:
       - event_id:           assigned later in detect_all_events
-      - temporal_position:  "beginning"/"early"/"middle"/"late"/"end"
+      - temporal_position:  "beginning"/"early"/"late"/"end"
       - spatial_position:   "left"/"center"/"right"/"upper-left"/...
       - timestamp / timestamp_start / timestamp_end:  seconds (or None)
       - duration_category:  "briefly"/"for several seconds"/... (ranged)
@@ -500,7 +493,7 @@ def detect_interactions(tracks, config, img_width, img_height,
     Detect pairwise object interactions (sustained bbox overlap).
     Filters out interactions spanning >max_duration_ratio of the video.
 
-    Each interaction event now includes:
+    Each interaction event includes:
       - temporal_position, spatial_position, timestamps
       - mean_iou across the overlap segment
     """
@@ -722,17 +715,13 @@ def detect_all_events(track_data, config):
         },
     }
 
-    # --- v2 Augmentations (merged from step1c_augmentations.py) ---
+    # Attach object and pair statistics for question generation.
     _apply_v2_augmentations(result, track_data)
     return result
 
 
 # ============================================================
-# v2 AUGMENTATION — label parsing, sibling groups, cross-object stats
-# ============================================================
-# These extend events.json with fields needed by the v2 DIM templates.
-# Each section is a self-contained helper; _apply_v2_augmentations is the
-# single entry point that orchestrates them.
+# Label parsing, sibling groups and cross-object statistics
 # ============================================================
 
 _DIGIT_SUFFIX_RE = re.compile(r"#\d+$")
@@ -1057,10 +1046,8 @@ def _compute_reappear_identity_candidates(event_data, track_data):
 
 
 def _apply_v2_augmentations(event_data, track_data):
-    """Single entry point for v2 augmentations. Mutates event_data in place
-    to add: per-object (event_type_counts, event_type_unique, label_info,
-    instance_confidence), sibling_groups, pair_covisibility, cross_event_pairs,
-    reappear_identity_candidates, v2_augmented.
+    """Enrich event_data in place with per-object statistics, sibling groups,
+    pairwise visibility, event pairs and reappearance candidates.
     """
     _augment_object_timelines(event_data, track_data)
     event_data["sibling_groups"] = _compute_sibling_groups(event_data)
@@ -1081,7 +1068,7 @@ def compute_phenomenon_profile(event_data):
     satisfies.  Used by Step 2 video selection to drive phenomenon-first
     coverage.
 
-    v2 adds slots that flag video-level feasibility for the new dims:
+    Feasibility flags for the Tier 2 and Tier 3 tasks:
       - has_reappear_identity_candidate: at least one T2.3 candidate was
         precomputed (requires sibling + qualifying occlusion)
       - has_conditional_state_pair: at least one object pair with high
@@ -1108,7 +1095,7 @@ def compute_phenomenon_profile(event_data):
 
     meaningful_types = distinct - {"state_change"}
 
-    # v2 profile computations
+    # Determine which tasks the clip supports.
     timelines = event_data.get("object_timelines", {})
     reappear_candidates = event_data.get("reappear_identity_candidates", [])
     pair_covis = event_data.get("pair_covisibility", [])
@@ -1152,7 +1139,7 @@ def compute_phenomenon_profile(event_data):
     )
 
     return {
-        # --- v1 slots (unchanged) ---
+        # Event patterns
         "occlusion_reappear": has_full_occ and has_reappear,
         "partial_occlusion": has_partial,
         "exit_reenter": has_exit and (has_enter or has_reappear),
@@ -1161,7 +1148,7 @@ def compute_phenomenon_profile(event_data):
         "interaction": has_interaction,
         "multi_phenomenon": len(meaningful_types) >= 3,
 
-        # --- v2 slots (new) ---
+        # Task feasibility
         "has_reappear_identity_candidate": v2_has_reappear_identity,
         "has_conditional_state_pair": v2_has_conditional_state_pair,
         "has_countable_event": v2_has_countable_event,
@@ -1179,7 +1166,7 @@ def compute_phenomenon_profile(event_data):
                                  + ec.get("disappear", 0)),
             "state_change": ec.get("state_change", 0),
             "interaction": ec.get("interaction", 0),
-            # v2 counts
+            # Object and pair counts
             "reappear_identity_candidates": len(reappear_candidates),
             "conditional_state_pairs": sum(
                 1 for p in pair_covis

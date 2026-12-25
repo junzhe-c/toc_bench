@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-TOC-Bench Step 3c (v2): Dim-Aware Surface Realization
+TOC-Bench Step 3c: Question wording by dimension
 ======================================================
 Rewrite the wording of Step 3b candidates and preserve their structured
 answer fields. The four task formats use five JSON format labels because
 three- and four-event ordering are encoded separately.
 
-Key v2 contracts (enforced here, not by prompt alone):
+Validation rules:
   - Bucket labels and polarity tokens listed in config.DO_NOT_PARAPHRASE
     must survive verbatim in the polished output. Any polished field that
     drops a required locked token is rolled back to the raw skeleton text.
@@ -18,9 +18,8 @@ Key v2 contracts (enforced here, not by prompt alone):
   - The correct_answer letter, correct_order list, raw_count, and
     numerical correct_answer string are NEVER routed through the LLM.
 
-Output contract:
-  - All original skeleton fields are preserved untouched.
-  - Polished fields are added alongside:
+Output fields:
+  - Preserve the input skeleton and store the rewritten text separately:
       polished_question
       polished_option_A..D         (mcq_4)
       polished_statement_A/B       (sp)
@@ -443,14 +442,14 @@ class AsyncAPICaller:
 
 
 # ============================================================================
-# Skeleton validation (v2 schema)
+# Skeleton validation
 # ============================================================================
 
 _REQUIRED_BASE = {"skeleton_id", "video_id", "dim", "format", "question"}
 
 
 def _validate_skeleton(sk):
-    """Return (ok, missing_fields) for a v2 skeleton."""
+    """Return (ok, missing_fields) for a candidate skeleton."""
     missing = [k for k in _REQUIRED_BASE if not sk.get(k)]
     if missing:
         return False, missing
@@ -1027,7 +1026,7 @@ async def process_batch_async(skeleton_files, api_caller, dry_run, overwrite,
 
 def main():
     parser = argparse.ArgumentParser(
-        description="TOC-Bench Step 3c (v2): dim-aware surface realization"
+        description="TOC-Bench Step 3c: Question wording by dimension"
     )
     parser.add_argument("--model", type=str, default="openai/gpt-5.4-mini")
     parser.add_argument("--temperature", type=float, default=0.7)
@@ -1040,7 +1039,7 @@ def main():
     args = parser.parse_args()
 
     print("=" * 70)
-    print("  TOC-Bench Step 3c v2: Dim-Aware Surface Realization")
+    print("  TOC-Bench Step 3c: Question wording by dimension")
     print("  Skeletons:", SKELETONS_DIR)
     print("  Output:   ", QA_ITEMS_DIR)
     if args.dry_run:
