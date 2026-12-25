@@ -601,7 +601,27 @@ DO_NOT_PARAPHRASE = [
 
 
 # =============================================================================
-# 12. Temporal filtering and numerical answer extraction
+# 12. Step 3b question skeletons
+# =============================================================================
+SKELETON_CONFIG = {
+    # Step 3b uses these two defaults when balancing and selecting candidates.
+    # Premise variants and questions with a premise distractor can exceed the cap.
+    "max_skeletons_per_video": 6,
+    "answer_bias_exempt_dims": [
+        "event_count",
+        "reappear_identity",
+    ],
+
+    # Retained for compatibility. The current builder does not read these fields.
+    "target_total_qa": 6000,
+    "over_generation_multiplier": 2.0,
+    "min_skeletons_per_video": 1,
+    "answer_bias_strategy": "down_sample",
+}
+
+
+# =============================================================================
+# 13. Temporal filtering and numerical answer extraction
 # =============================================================================
 
 FILTER_LAYERS = {

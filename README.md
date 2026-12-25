@@ -1,8 +1,8 @@
 # TOC-Bench: Benchmark Construction & Evaluation
 
-This repository distributes the TOC-Bench questions, evaluation tools and construction scripts. Development and experiments also take place outside this repository. Commits track updates to the public files, and a single update can include work from multiple experiments.
+This repository distributes the TOC-Bench questions, evaluation tools and construction scripts.
 
-**Evaluating a model?** Use [`answer_final.json`](answer_final.json) directly with the [evaluation tools](#6-evaluation). The file contains 2,323 reviewed questions over 1,951 videos. Record the Git commit with your predictions so that the questions, answer keys and scoring code can be matched later.
+**Evaluating a model?** Use [`answer_final.json`](answer_final.json) directly with the [evaluation tools](#6-evaluation). The file contains 2,323 reviewed questions over 1,951 videos.
 
 **Ordering correction.** [Commit d2fdb41](https://github.com/junzhe-c/toc_bench/commit/d2fdb41bd7a8c787b2f6ce8b3ea2bb27d9a03458) restored the missing event D in two four-event references. The questions and event labels are unchanged. Existing predictions for these questions can be rescored.
 
@@ -133,7 +133,7 @@ The pipeline is **modular**: later steps assume earlier artifacts exist under th
 
 ### Step 3b — Skeletons + controlled distractors (`step3b_build_skeletons.py`)
 
-- Builds questions, proposed answers, distractors and premise variants. For a new build, supply `SKELETON_CONFIG` in `configs/config.py` with the required `max_skeletons_per_video` and any `answer_bias_exempt_dims`. These build settings are absent from the public configuration and are unnecessary for evaluation.
+- Builds questions, proposed answers, distractors and premise variants. Step 3b skips answer balancing for event counting and reappearance identity. It then selects up to six questions per video by default. Questions with a premise variant or a premise distractor are retained even when their number exceeds this cap.
 
 ### Step 3c — Surface realization (`step3c_surface_realize.py`)
 
